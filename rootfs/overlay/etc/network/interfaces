@@ -10,5 +10,9 @@ iface lo inet loopback
 auto eth0
 iface eth0 inet static
     address @FALLBACK_CIDR@
+    # The stock kernel gets mac=FF:FF:FF:FF:FF:FF from LK and picks a random MAC on every boot,
+    # so DHCP would hand out a new IP each time. Keep the first one.
+    pre-up [ -s /etc/b760h/eth0.mac ] || cat /sys/class/net/eth0/address > /etc/b760h/eth0.mac
+    pre-up ip link set dev eth0 address "$(cat /etc/b760h/eth0.mac)"
 
 iface eth0 inet dhcp

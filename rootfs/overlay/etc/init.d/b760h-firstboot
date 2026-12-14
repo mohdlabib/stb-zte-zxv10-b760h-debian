@@ -47,7 +47,9 @@ grow() {
 		if echo ", +" | sfdisk --force --no-reread --no-tell-kernel -N "$num" "/dev/$disk" >/var/log/b760h-firstboot.log 2>&1; then
 			echo partition-grown > "$STATE"
 			sync
-			reboot
+			# a plain "reboot" from rcS is never acted on by sysvinit: force it, root ro first
+			mount -o remount,ro / 2>/dev/null
+			reboot -f
 			exit 0
 		fi
 		log_failure_msg "sfdisk failed, see /var/log/b760h-firstboot.log"

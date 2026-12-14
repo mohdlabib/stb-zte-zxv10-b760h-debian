@@ -34,6 +34,10 @@ for u in _apt _chrony; do
 		usermod -g aid_inet "$u"
 	fi
 done
+# This kernel refuses raw/ICMP sockets even to uid 0 without aid_net_raw (ping: Permission denied).
+usermod -aG aid_inet,aid_net_raw root
+# Linux 3.4 has no seccomp filter support: chronyd -F 1 (Debian default) dies at start.
+sed -i 's/^DAEMON_OPTS=.*/DAEMON_OPTS="-F 0"/' /etc/default/chrony
 
 echo "[customize] users"
 usermod -p "$B760H_ROOT_HASH" root
