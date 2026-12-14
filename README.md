@@ -36,7 +36,7 @@ LK (bootloader stok) ──► kernel 3.4 stok ──► /init (ramdisk dual-boo
 
 Panduan lengkap langkah demi langkah ada di **[docs/INSTALL.md](docs/INSTALL.md)**. Ringkasnya:
 
-1. Siapkan kabel **USB A-to-A**, microSD ≥ 4 GB, Python 3.9+, Git. Di Windows juga perlu driver **UsbDk**.
+1. Siapkan kabel **USB A-to-A**, microSD ≥ 4 GB, Python 3.9+, Git. Di Windows juga perlu driver **WinUSB** via Zadig (lihat docs/INSTALL.md).
 2. `python tools/b760h.py setup`, lalu `python tools/b760h.py backup`. Backup **wajib**, dan hasilnya juga menyalin `input/boot.img`.
 3. Build: `scripts/build.sh --remote <host-docker>` atau `scripts/build.sh` di Linux.
 4. Tulis `out/b760h-sdcard.img` ke microSD (`scripts/windows/write-sdcard.ps1`, Rufus, atau balenaEtcher).

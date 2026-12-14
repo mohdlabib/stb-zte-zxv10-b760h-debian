@@ -2,8 +2,10 @@
 
 ## mtkclient tidak mendeteksi box
 
-- Windows: pastikan UsbDk terpasang (`python tools\b760h.py doctor`). Di Device Manager harus muncul
-  perangkat `0E8D:0003` (MediaTek USB Port) sesaat setelah listrik dicolok.
+- Windows: pastikan driver WinUSB dari Zadig terpasang (`python tools\b760h.py doctor`). Di Device Manager harus muncul
+  perangkat `MT65xx Preloader` (`0E8D:2000`) sekitar 2,5 detik setelah listrik dicolok.
+- Pesan mtkclient `Please disconnect, start mtkclient and reconnect` berarti preloader masih tertahan dari
+  sesi sebelumnya: cabut listrik **dan** kabel USB sampai lampu mati, baru ulangi.
 - Urutannya: **perintah dulu → kabel USB → baru listrik**. Kalau listrik sudah tercolok sebelumnya, box langsung boot normal.
 - Coba port USB STB yang satunya, dan pakai kabel A-to-A yang pendek dan bagus.
 - Kalau mode BROM tidak muncul: beberapa unit butuh tombol reset di lubang belakang ditahan saat listrik dicolok.

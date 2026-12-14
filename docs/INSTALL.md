@@ -9,7 +9,7 @@ Target: Debian di microSD, Android stok tetap utuh. Waktu total ±1 jam (sebagia
 | Kabel **USB A-to-A** (male-male) | Untuk mode download MediaTek (BROM/preloader) |
 | microSD ≥ 4 GB | Isinya akan **dihapus** |
 | PC Windows 10/11 atau Linux | Python ≥ 3.9 dan Git |
-| Driver **UsbDk** (khusus Windows) | Ambil `UsbDk_*_x64.msi` dari <https://github.com/daynix/UsbDk/releases>, install sebagai Administrator |
+| **Zadig** (khusus Windows) | <https://zadig.akeo.ie>, untuk memasang driver WinUSB ke preloader (`0E8D:2000`) |
 | Host build dengan Docker | Linux/WSL2 lokal, atau server Linux lewat SSH (`scripts/build.sh --remote host`) |
 | Opsional: adaptor USB-TTL 3.3 V | Untuk log serial `ttyMT0` 115200 8N1 kalau ada masalah boot |
 
@@ -21,6 +21,17 @@ python tools\b760h.py doctor
 ```
 
 `setup` membuat virtualenv di `.tools\venv` dan memasang mtkclient versi yang di-pin (`v2.1.4.1`).
+
+**Windows: driver WinUSB (sekali saja).** Preloader B760H hanya muncul ±2,5 detik setelah listrik
+dicolok, dan tanpa driver Windows tidak bisa membukanya. Jalankan Zadig sebagai Administrator:
+
+1. **Device → Create New Device**, nama `MT65xx Preloader`, USB ID `0E8D` `2000` (kotak ketiga kosong).
+2. Driver target **WinUSB**, lalu **Install Driver**.
+3. Cabut-colok listrik STB 2–3 kali (kabel USB terpasang) agar Windows menyelesaikan instalasi.
+   `doctor` menampilkan `WinUSB : driver package for 0E8D:2000 installed`.
+
+`b760h.py` menjalankan mtkclient lewat `tools/mtk_winusb.py`: backend WinUSB native (bukan UsbDk, yang
+macet pada preloader singkat ini) plus beberapa perbaikan protokol DA legacy MT8127. Lihat docstring file itu.
 
 ## 2. Backup penuh (WAJIB)
 
