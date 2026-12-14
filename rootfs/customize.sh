@@ -83,7 +83,7 @@ if ! busybox --list | grep -qx mdev; then
 fi
 
 echo "[customize] services"
-chmod 0755 /etc/init.d/b760h-early /etc/init.d/b760h-firstboot /usr/local/sbin/*
+chmod 0755 /etc/init.d/b760h-early /etc/init.d/b760h-firstboot /etc/init.d/pm2-root /usr/local/sbin/*
 update-rc.d b760h-early defaults
 update-rc.d b760h-firstboot defaults
 # No RTC on this board; fake-hwclock restores the last known time instead.
@@ -121,7 +121,7 @@ cat > /etc/motd <<EOF
   Kernel: stock ZTE/MediaTek 3.4 (no systemd; sysvinit + busybox mdev)
 
   b760h-monitoring install   web dashboard on port 8090 (Beszel)
-  b760h-casaos install       CasaOS dashboard on port 80 (no App Store: needs Docker)
+  b760h-node install         Node.js 22 LTS + PM2 (starts at boot, restores "pm2 save")
   b760h-reboot android       boot stock Android once
   b760h-led power|net        front-panel LEDs
   b760h-android mount        stock Android partitions (read-only) under /mnt/android

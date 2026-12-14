@@ -1,0 +1,32 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          pm2-root
+# Required-Start:    $network $remote_fs $time
+# Required-Stop:     $network $remote_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: PM2 process manager (restores the list saved with "pm2 save")
+### END INIT INFO
+# Enabled by "b760h-node install". "pm2 startup" cannot be used: its sysv template needs chkconfig.
+. /lib/lsb/init-functions
+export HOME=/root PM2_HOME=/root/.pm2
+export PATH=/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+PM2=/opt/node/bin/pm2
+[ -x $PM2 ] || exit 0
+case "$1" in
+	start)
+		log_daemon_msg "Starting PM2" pm2-root
+		echo "$(date "+%F %T") resurrect" >>/var/log/pm2-root.log
+		$PM2 resurrect >>/var/log/pm2-root.log 2>&1
+		log_end_msg $?
+		;;
+	stop)
+		log_daemon_msg "Stopping PM2" pm2-root
+		$PM2 kill >>/var/log/pm2-root.log 2>&1
+		log_end_msg 0
+		;;
+	restart|reload|force-reload) "$0" stop; "$0" start ;;
+	status) $PM2 ping >/dev/null 2>&1 && $PM2 ls || { echo "pm2 not running"; exit 3; } ;;
+	*) echo "Usage: $0 {start|stop|restart|status}" >&2; exit 3 ;;
+esac
+exit 0

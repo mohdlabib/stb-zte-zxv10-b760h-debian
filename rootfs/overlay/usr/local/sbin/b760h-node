@@ -1,0 +1,67 @@
+#!/bin/sh
+# Node.js + PM2 for apps on the B760H.
+#
+# Node 22 LTS is the last line with official ARMv7 builds (24+ dropped armv7l). It runs on the
+# stock 3.4 kernel; it only needs libatomic1. PM2 starts at boot from /etc/init.d/pm2-root and
+# restores the list saved with "pm2 save". pm2-logrotate keeps ~/.pm2/logs small on the microSD.
+#
+# Usage: b760h-node install | uninstall | status
+set -eu
+
+NODE_VERSION=v22.24.0
+NODE_SHA256=94948a384274ed827f2c4cdb0e1c0a903fea0dd115d3b26b7118d40df06c6eb7
+NODE_URL=https://nodejs.org/dist/$NODE_VERSION/node-$NODE_VERSION-linux-armv7l.tar.xz
+PREFIX=/opt/node
+LINKS="node npm npx corepack pm2 pm2-runtime"
+
+log() { echo "b760h-node: $*"; }
+die() { log "ERROR: $*" >&2; exit 1; }
+
+do_install() {
+	[ "$(id -u)" = 0 ] || die "run as root"
+	DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libatomic1 xz-utils >/dev/null
+	if [ "$("$PREFIX/bin/node" -v 2>/dev/null)" != "$NODE_VERSION" ]; then
+		tmp=$(mktemp -d -p /var/tmp); trap 'rm -r -- "$tmp"' EXIT
+		log "downloading Node.js $NODE_VERSION"
+		curl -fsSL --retry 3 -o "$tmp/node.tar.xz" "$NODE_URL" || die "download failed"
+		echo "$NODE_SHA256  $tmp/node.tar.xz" | sha256sum -c --quiet - || die "checksum mismatch"
+		mkdir -p "$PREFIX"
+		tar -xJf "$tmp/node.tar.xz" -C "$PREFIX" --strip-components=1
+	fi
+	export PATH="$PREFIX/bin:$PATH" HOME=/root PM2_HOME=/root/.pm2
+	[ -x "$PREFIX/bin/pm2" ] || { log "installing PM2"; npm install -g --no-fund --no-audit pm2 >/dev/null; }
+	for b in $LINKS; do [ -e "$PREFIX/bin/$b" ] && ln -sf "$PREFIX/bin/$b" "/usr/local/bin/$b"; done
+	update-rc.d pm2-root defaults >/dev/null
+	pm2 ping >/dev/null
+	if ! pm2 jlist | grep -q '"name":"pm2-logrotate"'; then
+		log "installing pm2-logrotate (5 MB per log, 5 kept, gzip)"
+		pm2 install pm2-logrotate >/dev/null
+		pm2 set pm2-logrotate:max_size 5M >/dev/null
+		pm2 set pm2-logrotate:retain 5 >/dev/null
+		pm2 set pm2-logrotate:compress true >/dev/null
+	fi
+	pm2 save >/dev/null
+	log "done: node $(node -v), npm $(npm -v), pm2 $(pm2 -v)"
+	log "start an app: pm2 start app.js --name myapp && pm2 save"
+}
+
+do_uninstall() {
+	[ -x "$PREFIX/bin/pm2" ] && HOME=/root PM2_HOME=/root/.pm2 PATH="$PREFIX/bin:$PATH" pm2 kill >/dev/null 2>&1 || true
+	update-rc.d -f pm2-root remove >/dev/null 2>&1 || true
+	for b in $LINKS; do [ -L "/usr/local/bin/$b" ] && rm -f "/usr/local/bin/$b"; done
+	[ -d "$PREFIX" ] && rm -r -- "$PREFIX"
+	log "removed Node.js and PM2 (apps and /root/.pm2 kept)"
+}
+
+do_status() {
+	command -v node >/dev/null || { echo "node not installed"; return 0; }
+	echo "node $(node -v), pm2 $(pm2 -v 2>/dev/null)"
+	/etc/init.d/pm2-root status
+}
+
+case "${1:-}" in
+	install) do_install ;;
+	uninstall) do_uninstall ;;
+	status) do_status ;;
+	*) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

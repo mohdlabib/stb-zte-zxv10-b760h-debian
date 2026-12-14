@@ -17,7 +17,7 @@ beban CPU penuh, monitoring). Bukan untuk TV box / desktop: HDMI, GPU dan video 
 | SSH (dropbear), apt, sinkron waktu (chrony) | Teruji | Login root hanya pakai SSH key |
 | zram swap 384 MiB, `/tmp` di RAM, log di RAM | Teruji | |
 | Monitoring web (Beszel) | Teruji | Port 8090, sekitar 27 MB RAM total |
-| Dashboard CasaOS (tanpa App Store) | Teruji | Opsional, port 80, ±170 MB RAM. Lihat di bawah |
+| Node.js 22 + PM2 | Teruji | `b760h-node install`, auto-start saat boot |
 | Resize root ke seluruh microSD | Teruji | Otomatis saat boot pertama |
 | Wi-Fi | Eksperimental | `b760h-wifi up`, butuh partisi Android stok |
 | HDMI / GPU / video / IR remote | Tidak didukung | Driver closed-source Android |
@@ -70,46 +70,32 @@ agent (±5–7 MB) punya build resmi ARM 32-bit, dan server lain bisa ditambahka
 dan hanya menerima key milik hub. Kedua service jalan sebagai user `beszel`, dan di-restart otomatis
 oleh supervisor kalau berhenti.
 
-## CasaOS (opsional)
-
-CasaOS bisa dijalankan, tetapi **tanpa App Store**. Semua aplikasi App Store adalah container Docker,
-dan Docker tidak bisa jalan di kernel 3.4 (tidak ada namespace maupun overlayfs). Installer resmi
-`get.casaos.io` juga butuh systemd. `b760h-casaos` memasang paket CasaOS resmi yang sama (versi
-di-pin, sha256 diverifikasi) dan menjalankan service-nya lewat sysvinit.
+## Node.js dan PM2
 
 ```sh
-b760h-casaos install     # ±2 menit; lalu buka http://<ip-box>/ dan buat akun
-b760h-casaos status      # status service + RAM
-b760h-casaos uninstall   # hapus binary dan service (pengaturan di /etc/casaos tetap)
+b760h-node install     # Node.js 22 LTS + npm + PM2 + pm2-logrotate, auto-start saat boot
+b760h-node status      # versi + daftar app PM2
 ```
 
-| Fitur CasaOS | Status |
-| --- | --- |
-| Dashboard, widget CPU/RAM/disk/jaringan, pengaturan, akun | Jalan |
-| File manager (upload, download, preview, share) | Jalan |
-| Storage: disk USB, format, mount | Jalan |
-| Samba share (folder bersama di Windows/HP) | Jalan |
-| Cloud drive (Google Drive, Dropbox, OneDrive) lewat rclone | Jalan |
-| App Store dan aplikasi (Jellyfin, Nextcloud, dan lain-lain) | **Tidak bisa** (butuh Docker) |
+Node 22 LTS adalah versi terakhir yang punya build resmi ARMv7 (Node 24 ke atas sudah tidak), dan
+sudah diuji jalan di kernel 3.4. Pakai PM2 seperti biasa:
 
-Penyesuaian yang dilakukan installer supaya CasaOS jalan di kernel 3.4:
+```sh
+cd /opt/apps/myapp && npm ci --omit=dev
+pm2 start server.js --name myapp     # atau: pm2 start ecosystem.config.js
+pm2 save                             # WAJIB: daftar inilah yang dipulihkan saat boot
+pm2 ls / pm2 logs myapp / pm2 monit
+```
 
-- Service CasaOS (`gateway`, `message-bus`, `user-service`, `rclone`, `casaos`, `local-storage`) jalan
-  sebagai init script sysvinit di bawah `b760h-supervise`, dengan restart otomatis dan log di
-  `/var/log/casaos*.log`. `app-management` sengaja tidak dijalankan, karena tanpa Docker service itu
-  hanya crash berulang.
-- `/usr/local/bin/systemctl`: shim kecil yang meneruskan `systemctl restart smbd` dan sejenisnya dari
-  script CasaOS ke `/etc/init.d`.
-- Samba 4.17 butuh `SO_REUSEPORT` (Linux 3.9+). Shim `LD_PRELOAD` khusus `smbd`
-  (`/usr/local/lib/b760h-noreuseport.so`, sumber di `/usr/local/share/b760h/noreuseport.c`) menganggap
-  opsi itu berhasil. gcc hanya dipasang sebentar untuk mengompilasinya, lalu dihapus lagi.
-- rclone v1.61.1 resmi (versi yang dipakai CasaOS) di `/usr/local/bin/rclone`, karena rclone 1.60
-  dari Debian belum mendukung socket unix.
-- `nmbd` dimatikan (hemat RAM). Share tetap bisa dibuka lewat `\\<ip-box>`.
-
-Pemakaian RAM: CasaOS ±170 MB, Beszel ±27 MB, sistem ±110 MB, jadi masih tersisa ±450 MB. Port 80
-dipakai CasaOS; kalau perlu web server lain di port 80, pasang dengan
-`CASAOS_PORT=8080 b760h-casaos install`.
+- Auto-start lewat `/etc/init.d/pm2-root` (`pm2 resurrect`, output di `/var/log/pm2-root.log`).
+  `pm2 startup` tidak dipakai, karena template sysvinit-nya butuh `chkconfig` (RHEL).
+- Log app di `/root/.pm2/logs`, dirotasi `pm2-logrotate` (5 MB per file, 5 arsip, gzip).
+- RAM: daemon PM2 ±40 MB, pm2-logrotate ±40 MB, ditambah RAM tiap app. Pakai
+  `--max-memory-restart 200M` supaya app yang bocor memori di-restart sebelum RAM habis.
+- Mode cluster (`-i`) boleh, tapi CPU hanya 4 core A7: `-i 2` biasanya cukup.
+- App yang dijalankan sebagai user non-root harus anggota grup `aid_inet` (lihat di bawah).
+- Modul native (`bcrypt`, `sqlite3`, `sharp`): `apt install build-essential python3` dulu bila npm
+  harus mengompilasi; `sharp` tidak punya build armv7, ganti `jimp` atau proses gambar di tempat lain.
 
 ## Pengamanan anti-reboot dan stabilitas
 
@@ -197,8 +183,8 @@ Cocok (ringan, ada paket armhf atau binary ARMv7):
 - Web server kecil, MQTT (`mosquitto`), bot, cron job, script Python/Node/Go/Rust
 - Uptime monitor, Home Assistant **Core** di venv (berat untuk 1 GB, pakai seperlunya)
 
-Tidak bisa: Docker/Podman/LXC (kernel tanpa overlayfs dan namespace), App Store CasaOS/Umbrel/1Panel
-(semuanya container), apa pun yang butuh GPU atau HDMI. Aplikasi yang hanya menyediakan unit systemd
+Tidak bisa: Docker/Podman/LXC (kernel tanpa overlayfs dan namespace), CasaOS/Umbrel/1Panel
+(App Store-nya container), apa pun yang butuh GPU atau HDMI. Aplikasi yang hanya menyediakan unit systemd
 butuh init script sysvinit (contoh: `/etc/init.d/beszel-hub`).
 
 Program yang membuka socket sebagai user non-root harus anggota grup `aid_inet` (3003): kernel
