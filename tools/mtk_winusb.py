@@ -6,7 +6,8 @@
 2. The MT8127 legacy DA does not know USB_CHECK_STATUS (0x72): mtkclient v2.1.4.1 crashes
    ("'NoneType' object is not subscriptable") and the stray command desyncs the next one.
    Never send it on MT8127; stay at the current USB speed.
-3. Skip the ME_ID query on MT8127 and pace small command writes (see _patch_legacy_da).
+3. Skip the ME_ID query on MT8127, pace small command writes, drain the stale DA byte
+   before eMMC writes too, and exit non-zero when a write fails (see _patch_legacy_da).
 
 usage: python mtk_winusb.py <path/to/mtk.py> [mtk arguments...]
 """
@@ -50,6 +51,20 @@ def _patch_legacy_da() -> None:
         return speed if speed is not None else b"\x01"
 
     cls.check_usb_cmd = check_usb_cmd
+
+    # readflash() drains via check_usb_cmd() before its command, sdmmc_write_data() does not: the
+    # stale byte (0xc1 here) is then read as the header ACK and the write is refused. Drain first,
+    # and exit non-zero on failure (mtk.py itself exits 0, so callers would carry on as if written).
+    original_write_data = cls.sdmmc_write_data
+
+    def sdmmc_write_data(self, *args, **kwargs):
+        if self.config.hwcode == 0x8127:
+            self.check_usb_cmd()
+        if not original_write_data(self, *args, **kwargs):
+            sys.exit("sdmmc_write_data failed: nothing (or not all) was written")
+        return True
+
+    cls.sdmmc_write_data = sdmmc_write_data
 
     # The MT8127 preloader has no ME_ID: get_meid() only sends GET_BL_VER (0xFE) and returns
     # None, and at full speed (no debug logging) that read stalls the WinUSB pipe, which then
