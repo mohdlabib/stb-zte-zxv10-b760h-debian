@@ -200,8 +200,11 @@ build_initramfs_overlay() {
 	sed -i 's/\r$//' "$ird/init" "$ird/boot.conf"
 	install -m 0755 "$bb" "$ird/bin/busybox"
 	install -m 0755 "$WORK/ztebw" "$ird/bin/ztebw"
-	for applet in sh mount umount switch_root blkid mknod sleep mv; do
-		"$ird/bin/busybox" --list | grep -qx "$applet" || die "busybox lacks applet '$applet' needed by /init"
+	# capture first: `busybox --list | grep -q` dies of SIGPIPE under pipefail
+	local applets
+	applets=$("$ird/bin/busybox" --list)
+	for applet in sh mount umount switch_root findfs mknod sleep mv chmod ln mkdir dirname rm sync; do
+		grep -qx "$applet" <<<"$applets" || die "busybox lacks applet '$applet' needed by /init"
 	done
 }
 

@@ -7,7 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      mmdebstrap arch-test debian-archive-keyring ca-certificates \
+      mmdebstrap arch-test gpg debian-archive-keyring ca-certificates \
       qemu-user-static \
       gcc-arm-linux-gnueabihf libc6-dev-armhf-cross make \
       e2fsprogs fdisk xz-utils file openssl python3 \
