@@ -1,0 +1,83 @@
+# Debian untuk STB ZTE ZXV10 B760H (IndiHome)
+
+Menjalankan **Debian 12 (bookworm, armhf)** secara native di set-top box ZTE ZXV10 B760H
+(MediaTek MT8127/MT8685, RAM 1 GB, eMMC 4 GB), memakai kernel stok ZTE 3.4.67.
+Android stok **tetap ada**: kartu microSD Debian dicolok, box boot Debian. Kartu dicabut, box boot Android seperti biasa.
+
+> Proyek ini menulis ulang dan memperbaiki
+> [ndunks/indihome-zte-zxv10-b760h-debian](https://github.com/ndunks/indihome-zte-zxv10-b760h-debian)
+> (Mochamad Arifin, 2020). Terima kasih untuk riset awalnya: layout partisi, initramfs custom,
+> dan temuan bahwa LK tidak memverifikasi signature boot image.
+
+## Apa yang berbeda dari upstream
+
+| Masalah di upstream | Solusi di sini |
+| --- | --- |
+| Box **reboot tiap ~6 menit** kalau Android dimatikan (bug "Known bugs" yang tidak pernah selesai) | Watchdog ZTE di kernel di-reverse-engineer: kernel menunggu pesan netlink (unit **17**) dari `libCrashRestore.so`. `src/ztebw` mengirim handshake yang sama, jadi Debian jalan **tanpa Android**. Detail: [docs/REVERSE-ENGINEERING.md](docs/REVERSE-ENGINEERING.md) |
+| Debian di-chroot di bawah Android, dan Android dimatikan/dihidupkan lewat script | Debian jadi **PID 1** (sysvinit) lewat `switch_root`. Tidak ada proses Android yang berjalan. |
+| Rootfs ditulis ke partisi `usrdata` (753 MB, menghapus data Android) | Rootfs di **microSD** (auto-resize ke seluruh kartu). eMMC hanya diubah di partisi `BOOTIMG`. |
+| Gagal boot = box mati | Ramdisk **fallback ke Android stok** di setiap error. Cabut SD = Android normal. |
+| `make android_under_debian` tidak ada di Makefile, `tool/mkimage` hilang, submodule via SSH | Tool Python murni (`tools/mtkimg.py`) untuk unpack/repack boot image ZTE+MTK. Round-trip byte-identik, ada unit test. |
+| Debian buster (EOL) armel, butuh host Linux + sudo + loop mount | Debian 12 **armhf** (VFPv4/NEON), build di Docker (lokal atau remote via SSH) |
+| Telnet root tanpa password di port 1234, DDNS Cloudflare pribadi ikut di initramfs | Dropbear SSH (key + password acak per build), tanpa telnet. Kode pribadi dibuang. |
+| Flash pakai SP Flash Tool Linux + scatter manual | `tools/b760h.py` (mtkclient, Windows/Linux): backup penuh, validasi layout, flash dan restore BOOTIMG |
+| Boot image dibuat dari kernel/ramdisk firmware milik upstream | Boot image dibuat dari **backup BOOTIMG box Anda sendiri** |
+
+## Cara kerja
+
+```
+LK (bootloader stok) ──► kernel 3.4 stok ──► /init (ramdisk dual-boot, busybox)
+                                               ├─ microSD berlabel B760H_ROOT ada?
+                                               │    ya ─► ztebw (matikan watchdog) ─► switch_root ─► Debian (sysvinit)
+                                               └─ tidak / error ─► /init Android stok ─► Android normal
+```
+
+## Mulai cepat
+
+Panduan lengkap langkah demi langkah ada di **[docs/INSTALL.md](docs/INSTALL.md)**. Ringkasnya:
+
+1. Siapkan kabel **USB A-to-A**, microSD ≥ 4 GB, Python 3.9+, Git. Di Windows juga perlu driver **UsbDk**.
+2. `python tools/b760h.py setup`, lalu `python tools/b760h.py backup`. Backup **wajib**, dan hasilnya juga menyalin `input/boot.img`.
+3. Build: `scripts/build.sh --remote <host-docker>` atau `scripts/build.sh` di Linux.
+4. Tulis `out/b760h-sdcard.img` ke microSD (`scripts/windows/write-sdcard.ps1`, Rufus, atau balenaEtcher).
+5. `python tools/b760h.py flash-boot out/boot-debian.img --verify`
+6. Colok SD + LAN, nyalakan box. Lalu `ssh root@<ip>` (DHCP), atau `ssh root@192.168.2.2` lewat kabel langsung.
+
+Kembali ke stok kapan saja: `python tools/b760h.py restore-boot`.
+
+## Struktur repo
+
+```
+initramfs/        /init dual-boot, boot.conf, manifest overlay ramdisk
+rootfs/           daftar paket, overlay /etc & /usr/local, customize.sh (jalan di chroot)
+src/ztebw/        handshake watchdog ZTE (C, static)
+build/            Dockerfile + build.sh (mmdebstrap, image SD, boot image)
+scripts/          build.sh (lokal/remote), windows/write-sdcard.ps1
+tools/            mtkimg.py (format boot image), b760h.py (backup/flash via mtkclient)
+device/           scatter.txt MT8127 (layout eMMC)
+docs/             INSTALL, HARDWARE, REVERSE-ENGINEERING, TROUBLESHOOTING
+tests/            unit test (python -m unittest discover -s tests)
+```
+
+## Status
+
+| Fitur | Status |
+| --- | --- |
+| Boot Debian dari microSD, fallback Android | Siap (perlu diuji di box nyata) |
+| Watchdog ZTE (reboot 6 menit) | Protokol diverifikasi dari disassembly kernel stok |
+| Ethernet (`star_eth`), DHCP + IP cadangan 192.168.2.2 | Siap |
+| SSH (dropbear), zram swap, LED, sinkron waktu (chrony + fake-hwclock) | Siap |
+| Wi-Fi MediaTek combo | **Eksperimental**: `b760h-wifi up` memakai helper Android dari partisi system |
+| HDMI console / GPU / video decode | Tidak didukung (driver closed-source, butuh Android) |
+
+## Keamanan dan risiko
+
+- Flash eMMC selalu berisiko. Tool ini **tidak pernah** menulis PRELOADER, MBR/EBR, NVRAM, PRO_INFO, SECCFG, UBOOT, atau PROTECT_F/S.
+- Simpan folder `backup/` di tempat lain juga. Isinya NVRAM/ZTECFG yang unik untuk box Anda.
+- `out/credentials.txt` berisi password root hasil generate. Ganti password setelah login pertama, dan pakai SSH key.
+- STB ini milik penyedia layanan (IndiHome/Telkom). Pastikan Anda berhak memodifikasinya.
+
+## Lisensi
+
+MIT untuk kode di repo ini (lihat [LICENSE](LICENSE)). Kernel, bootloader, dan blob Android tetap milik ZTE/MediaTek
+dan **tidak** disertakan: semuanya diambil dari backup box Anda sendiri saat build.
