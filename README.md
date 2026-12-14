@@ -44,6 +44,7 @@ Panduan lengkap langkah demi langkah ada di **[docs/INSTALL.md](docs/INSTALL.md)
 6. Colok SD + LAN, nyalakan box. Lalu `ssh root@<ip>` (DHCP), atau `ssh root@192.168.2.2` lewat kabel langsung.
 
 Kembali ke stok kapan saja: `python tools/b760h.py restore-boot`.
+Setelah box jalan: [docs/USAGE.md](docs/USAGE.md) (akses, monitoring, pemeliharaan, batasan).
 
 ## Struktur repo
 
@@ -55,18 +56,23 @@ build/            Dockerfile + build.sh (mmdebstrap, image SD, boot image)
 scripts/          build.sh (lokal/remote), windows/write-sdcard.ps1
 tools/            mtkimg.py (format boot image), b760h.py (backup/flash via mtkclient)
 device/           scatter.txt MT8127 (layout eMMC)
-docs/             INSTALL, HARDWARE, REVERSE-ENGINEERING, TROUBLESHOOTING
+docs/             INSTALL, USAGE, HARDWARE, REVERSE-ENGINEERING, TROUBLESHOOTING
 tests/            unit test (python -m unittest discover -s tests)
 ```
 
 ## Status
 
+Diuji di box asli (firmware V70962942, kernel 2020-06-28): boot, reboot berulang, soak test beban CPU
+penuh. Panduan pemakaian lengkap: **[docs/USAGE.md](docs/USAGE.md)**.
+
 | Fitur | Status |
 | --- | --- |
-| Boot Debian dari microSD, fallback Android | Siap (perlu diuji di box nyata) |
-| Watchdog ZTE (reboot 6 menit) | Protokol diverifikasi dari disassembly kernel stok |
-| Ethernet (`star_eth`), DHCP + IP cadangan 192.168.2.2 | Siap |
-| SSH (dropbear), zram swap, LED, sinkron waktu (chrony + fake-hwclock) | Siap |
+| Boot Debian dari microSD, fallback Android, resize otomatis ke seluruh kartu | Teruji |
+| Watchdog ZTE (reboot 6 menit) | Teruji (`ztebw`), tanpa reboot sendiri |
+| Ethernet (`star_eth`), DHCP dengan MAC tetap, IP cadangan 192.168.2.2 | Teruji |
+| SSH (dropbear), zram swap, sinkron waktu (chrony), apt | Teruji |
+| Monitoring web ringan (Beszel, port 8090): `b760h-monitoring install` | Teruji |
+| Tuning: governor `hotplug`, I/O `deadline`, root `noatime,commit=60`, log boot | Teruji |
 | Wi-Fi MediaTek combo | **Eksperimental**: `b760h-wifi up` memakai helper Android dari partisi system |
 | HDMI console / GPU / video decode | Tidak didukung (driver closed-source, butuh Android) |
 

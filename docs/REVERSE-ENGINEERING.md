@@ -95,10 +95,13 @@ length field. An unmodified unpack/repack reproduces the stock partition byte-fo
 | --- | --- |
 | No `devtmpfs` | Ramdisk builds `/dev` from `/sys/dev/{char,block}/*/uevent`. Debian uses busybox `mdev` as hotplug helper. |
 | Linux 3.4 (no cgroup2, no `BLKPG_RESIZE_PARTITION`, ...) | sysvinit instead of systemd. SD partition growth needs a reboot. |
-| `CONFIG_ANDROID_PARANOID_NETWORK` | Only root and gids 3003/3004 may open sockets. `_apt` and `_chrony` get primary group `aid_inet`. |
+| `CONFIG_ANDROID_PARANOID_NETWORK` | Only gids 3003/3004 may open sockets (raw/ICMP even for root without 3004). `_apt`, `_chrony` and `beszel` get primary group `aid_inet`; root joins `aid_inet,aid_net_raw`. |
+| No seccomp filter support | chrony runs with `-F 0` |
+| No overlayfs, no namespaces, cgroup v1 cpu/cpuacct/memory only | No Docker/LXC |
 | ext4 without `metadata_csum`/`64bit`/`orphan_file` support | `mkfs.ext4 -O ^metadata_csum,^metadata_csum_seed,^64bit,^orphan_file` |
 | No exFAT driver | SD root must be ext4 |
-| `star_eth` built in; MAC passed as `mac=` on the cmdline | `b760h-early` sets the eth0 MAC from `/proc/cmdline` |
+| `star_eth` built in; LK passes `mac=FF:FF:FF:FF:FF:FF`, the kernel then picks a random MAC | `b760h-early` keeps the first boot's MAC in `/etc/b760h/eth0.mac` |
+| `boot_reason=` on the cmdline (MediaTek RGU) | Logged per boot to `/var/log/b760h-boot.log` |
 | `printk.disable_uart=1` | Ramdisk writes `1` to `/proc/mtprintk` (when `SERIAL_DEBUG=1`) |
 | Stock ramdisk: `sbin/ueventd -> ../init` | The Android fallback must move `/init.stock` back to `/init` before `exec` |
 

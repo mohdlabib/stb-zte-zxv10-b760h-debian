@@ -119,6 +119,9 @@ Urutan sambung sama seperti saat backup. Ketik `FLASH` saat diminta. `--verify` 
 
 LED power hijau berarti Debian jalan. LED network hijau berarti DHCP berhasil.
 
+Opsional, dashboard monitoring: `b760h-monitoring install`, lalu buka `http://<ip-box>:8090`.
+Lanjutkan ke [USAGE.md](USAGE.md).
+
 ## Kembali ke Android
 
 | Cara | Efek |

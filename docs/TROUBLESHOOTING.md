@@ -36,14 +36,24 @@ jadi laporkan output `dmesg`.
 ## Tidak bisa SSH
 
 - Kabel langsung ke laptop: set IP laptop `192.168.2.1/24` (tanpa gateway), lalu `ping 192.168.2.2`.
-- Di router: hostname `b760h`. MAC diambil dari cmdline LK (`mac=`), sama dengan MAC Android.
+- Di router: hostname `b760h`. LK memberi `mac=FF:FF:FF:FF:FF:FF`, jadi MAC boot pertama disimpan di
+  `/etc/b760h/eth0.mac` dan dipakai di setiap boot (IP DHCP tetap). Hapus file itu untuk MAC baru.
+- Login password root lewat SSH dimatikan bila build memasang SSH key (`dropbear -g`). Pakai key,
+  atau login sebagai user biasa lalu `su`.
 - Host key dropbear dibuat saat koneksi pertama (`-R`), jadi koneksi pertama butuh beberapa detik lebih lama.
 - `B760H_SSH_PASSWORD_AUTH=no` mematikan login password. Pastikan `config/authorized_keys` berisi key Anda saat build.
 
 ## Waktu sistem salah / apt gagal TLS
 
 Box tidak punya RTC berbaterai. chrony menyinkronkan waktu setelah jaringan naik, dan fake-hwclock menyimpan waktu terakhir.
-Paksa sinkron: `chronyc makestep`.
+Paksa sinkron: `chronyc makestep`. Kalau `chronyd` tidak jalan, pastikan `/etc/default/chrony` berisi
+`DAEMON_OPTS="-F 0"` (kernel 3.4 tidak punya seccomp, `-F 1` membuat chronyd langsung keluar).
+
+## Box reboot tanpa diminta
+
+Lihat `/var/log/b760h-boot.log`: setiap boot dicatat beserta `boot_reason` dari bootloader.
+`WATCHDOG reset` berarti kernel hang, `KERNEL PANIC` berarti panic (reboot otomatis 10 detik).
+Cek juga suhu di dashboard monitoring dan catu daya (adaptor 12 V asli).
 
 ## Mengembalikan semuanya
 
