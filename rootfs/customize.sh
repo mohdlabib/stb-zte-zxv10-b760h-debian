@@ -108,6 +108,7 @@ EOF
 echo "[customize] release marker"
 mkdir -p /etc/b760h
 cat > /etc/b760h-release <<EOF
+B760H_DISPLAY_NAME="$B760H_DISPLAY_NAME"
 B760H_DEBIAN_VERSION=$B760H_VERSION
 B760H_BUILD_DATE=$B760H_BUILD_DATE
 B760H_SUITE=$B760H_SUITE
@@ -115,15 +116,20 @@ B760H_ARCH=armhf
 EOF
 cat > /etc/motd <<EOF
 
+  $B760H_DISPLAY_NAME
   ZTE ZXV10 B760H - Debian $B760H_SUITE (armhf) - build $B760H_VERSION
   Kernel: stock ZTE/MediaTek 3.4 (no systemd; sysvinit + busybox mdev)
 
-  b760h-reboot android   boot stock Android once
-  b760h-led power|net    front-panel LEDs
-  b760h-android mount    stock Android partitions (read-only) under /mnt/android
-  b760h-wifi up          EXPERIMENTAL Wi-Fi bring-up
+  b760h-monitoring install   web dashboard on port 8090 (Beszel)
+  b760h-reboot android       boot stock Android once
+  b760h-led power|net        front-panel LEDs
+  b760h-android mount        stock Android partitions (read-only) under /mnt/android
+  b760h-wifi up              EXPERIMENTAL Wi-Fi bring-up
+  /var/log/b760h-boot.log    every boot and its reason (docs/USAGE.md)
 
 EOF
+printf '%s - Debian GNU/Linux 12 \\n \\l\n\n' "$B760H_DISPLAY_NAME" > /etc/issue
+printf '%s - Debian GNU/Linux 12\n' "$B760H_DISPLAY_NAME" > /etc/issue.net
 
 echo "[customize] cleanup"
 apt-get clean

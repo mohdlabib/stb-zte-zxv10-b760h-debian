@@ -156,13 +156,15 @@ do_install() {
 	TOKEN=$(echo "$auth" | json_field token)
 	uid=$(echo "$auth" | sed -n 's/.*"record":{[^}]*"id":"\([^"]*\)".*/\1/p')
 	[ -n "$TOKEN" ] && [ -n "$uid" ] || die "cannot log in to the hub as $email (see $ADMIN_FILE)"
+	B760H_DISPLAY_NAME=$(hostname)
+	[ -r /etc/b760h-release ] && . /etc/b760h-release
 	if api GET /api/collections/systems/records | grep -q "\"host\":\"${AGENT_LISTEN%:*}\""; then
 		log "system already registered"
 	else
 		api POST /api/collections/systems/records \
-			"{\"name\":\"$(hostname)\",\"host\":\"${AGENT_LISTEN%:*}\",\"port\":\"${AGENT_LISTEN#*:}\",\"users\":[\"$uid\"]}" >/dev/null \
+			"{\"name\":\"$B760H_DISPLAY_NAME\",\"host\":\"${AGENT_LISTEN%:*}\",\"port\":\"${AGENT_LISTEN#*:}\",\"users\":[\"$uid\"]}" >/dev/null \
 			|| die "cannot register the system: add it in the dashboard (host ${AGENT_LISTEN%:*}, port ${AGENT_LISTEN#*:})"
-		log "registered $(hostname) in the dashboard"
+		log "registered $B760H_DISPLAY_NAME in the dashboard"
 	fi
 	secret_env /etc/default/beszel-hub "CHECK_UPDATES=true
 "

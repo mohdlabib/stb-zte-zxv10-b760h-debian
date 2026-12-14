@@ -9,7 +9,9 @@ B760H_SECURITY_MIRROR=http://security.debian.org/debian-security
 # B760H_MIRROR=http://kartolo.sby.datautama.net.id/debian
 
 # --- System ---------------------------------------------------------------------------
-B760H_HOSTNAME=b760h
+B760H_HOSTNAME=gum-miniserv
+# Name shown in the login banner, MOTD and the monitoring dashboard.
+B760H_DISPLAY_NAME="Gum MiniServ"
 B760H_TIMEZONE=Asia/Jakarta
 # Fixed address always added to eth0 (reachable over a direct cable; laptop = 192.168.2.1/24)
 B760H_FALLBACK_CIDR=192.168.2.2/24

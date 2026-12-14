@@ -47,7 +47,8 @@ load_config() {
 	B760H_SUITE=bookworm
 	B760H_MIRROR=http://deb.debian.org/debian
 	B760H_SECURITY_MIRROR=http://security.debian.org/debian-security
-	B760H_HOSTNAME=b760h
+	B760H_HOSTNAME=gum-miniserv
+	B760H_DISPLAY_NAME="Gum MiniServ"
 	B760H_TIMEZONE=Asia/Jakarta
 	B760H_FALLBACK_CIDR=192.168.2.2/24
 	B760H_AUTHORIZED_KEYS=config/authorized_keys
@@ -68,6 +69,7 @@ load_config() {
 	B760H_BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 	[[ "$B760H_HOSTNAME" =~ ^[a-z0-9-]{1,63}$ ]] || die "invalid B760H_HOSTNAME"
+	[[ "$B760H_DISPLAY_NAME" =~ ^[A-Za-z0-9\ ._-]{1,40}$ ]] || die "invalid B760H_DISPLAY_NAME"
 	[[ "$B760H_ROOT_LABEL" =~ ^[A-Za-z0-9_-]{1,16}$ ]] || die "invalid B760H_ROOT_LABEL (max 16 chars)"
 	[[ "$B760H_FALLBACK_CIDR" =~ ^[0-9.]+/[0-9]+$ ]] || die "invalid B760H_FALLBACK_CIDR"
 	[[ "$B760H_ROOTFS_SIZE_MB" =~ ^[0-9]+$ ]] && [ "$B760H_ROOTFS_SIZE_MB" -ge 1024 ] || die "B760H_ROOTFS_SIZE_MB must be >= 1024"
@@ -149,7 +151,7 @@ customize_rootfs() {
 	install -d -m 0700 "$ROOTFS/tmp/b760h"
 	{
 		printf 'B760H_%s=%q\n' \
-			HOSTNAME "$B760H_HOSTNAME" TIMEZONE "$B760H_TIMEZONE" FALLBACK_CIDR "$B760H_FALLBACK_CIDR" \
+			HOSTNAME "$B760H_HOSTNAME" DISPLAY_NAME "$B760H_DISPLAY_NAME" TIMEZONE "$B760H_TIMEZONE" FALLBACK_CIDR "$B760H_FALLBACK_CIDR" \
 			SSH_PASSWORD_AUTH "$B760H_SSH_PASSWORD_AUTH" MIRROR "$B760H_MIRROR" \
 			SECURITY_MIRROR "$B760H_SECURITY_MIRROR" SUITE "$B760H_SUITE" VERSION "$B760H_VERSION" \
 			BUILD_DATE "$B760H_BUILD_DATE" USER "$B760H_USER" ROOT_LABEL "$B760H_ROOT_LABEL"
