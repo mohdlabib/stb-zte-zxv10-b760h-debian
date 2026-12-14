@@ -37,7 +37,11 @@ import mtkimg  # noqa: E402  (same directory)
 SCATTER = ROOT / "device" / "scatter.txt"
 VENV = ROOT / ".tools" / "venv"
 BACKUP_DIR = ROOT / "backup"
-MTKCLIENT_SPEC = "mtkclient @ git+https://github.com/bkerler/mtkclient@v2.1.4.1"
+MTKCLIENT_REPO = "https://github.com/bkerler/mtkclient"
+MTKCLIENT_REF = "v2.1.4.1"
+MTKCLIENT_DIR = ROOT / ".tools" / "mtkclient"
+# CLI-only dependencies (the upstream requirements also pull PySide6 for the GUI, ~300 MB)
+MTKCLIENT_DEPS = ["pyusb", "pycryptodome", "pycryptodomex", "colorama", "pyserial"]
 USBDK_CONTROLLER = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "UsbDk Runtime Library" / "UsbDkController.exe"
 IS_WINDOWS = platform.system() == "Windows"
 
@@ -85,15 +89,19 @@ def load_scatter(path: Path = SCATTER) -> dict[str, Partition]:
 
 
 # --------------------------------------------------------------------------- mtkclient wrapper
+def venv_python() -> Path:
+    return VENV / ("Scripts/python.exe" if IS_WINDOWS else "bin/python")
+
+
 def mtk_executable() -> Path:
-    exe = VENV / ("Scripts/mtk.exe" if IS_WINDOWS else "bin/mtk")
-    if not exe.exists():
+    script = MTKCLIENT_DIR / "mtk.py"
+    if not script.exists() or not venv_python().exists():
         raise B760HError("mtkclient is not installed: run  python tools/b760h.py setup")
-    return exe
+    return script
 
 
 def run_mtk(args: list[str], dry_run: bool = False) -> None:
-    cmd = [str(mtk_executable()), *args]
+    cmd = [str(venv_python()), str(mtk_executable()), *args]
     print("\n$ " + " ".join(cmd))
     print(">>> Now connect the B760H: USB A-to-A cable first (power adapter unplugged), then plug in power.")
     if dry_run:
@@ -169,9 +177,13 @@ def cmd_setup(args: argparse.Namespace) -> int:
     if not VENV.exists():
         print(f"creating virtualenv {VENV}")
         subprocess.check_call([sys.executable, "-m", "venv", str(VENV)])
-    py = VENV / ("Scripts/python.exe" if IS_WINDOWS else "bin/python")
+    if not MTKCLIENT_DIR.exists():
+        subprocess.check_call(["git", "clone", "--depth", "1", "--branch", MTKCLIENT_REF,
+                               MTKCLIENT_REPO, str(MTKCLIENT_DIR)])
+    py = venv_python()
     subprocess.check_call([str(py), "-m", "pip", "install", "--upgrade", "pip"])
-    subprocess.check_call([str(py), "-m", "pip", "install", MTKCLIENT_SPEC])
+    subprocess.check_call([str(py), "-m", "pip", "install", *MTKCLIENT_DEPS])
+    subprocess.check_call([str(py), str(mtk_executable()), "--help"], stdout=subprocess.DEVNULL)
     print(f"\nmtkclient installed: {mtk_executable()}")
     if IS_WINDOWS and not USBDK_CONTROLLER.exists():
         print("\nUsbDk driver NOT found. Install the 64-bit UsbDk .msi from "
