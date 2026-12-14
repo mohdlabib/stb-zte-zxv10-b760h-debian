@@ -1,0 +1,195 @@
+#!/bin/sh
+# Lightweight monitoring for the B760H: Beszel hub (web dashboard, history, alerts) and agent.
+#
+# Why Beszel: Grafana + Prometheus need hundreds of MB of RAM; Beszel's hub (PocketBase/SQLite)
+# and agent take ~45 MB + ~20 MB, ship official 32-bit ARM builds and can later monitor other
+# servers from the same dashboard.
+#
+# Usage: b760h-monitoring install     download the pinned release, verify sha256, set up services,
+#                                     create the admin account and register this box
+#        b760h-monitoring uninstall   stop and remove the services and binaries (keeps the data)
+#        b760h-monitoring status
+#
+# Dashboard: http://<box-ip>:8090  (admin login: /root/beszel-admin.txt, mode 0600)
+set -eu
+
+VERSION=0.21.2
+BASE=https://github.com/henrygd/beszel/releases/download/v$VERSION
+HUB_TGZ=beszel_linux_arm.tar.gz
+HUB_SHA=cbaf5de9ef435448950734dab8b939811e4394d3f85a0397e6b1a2948dd1aaee
+AGENT_TGZ=beszel-agent_linux_armv7.tar.gz
+AGENT_SHA=cccc6243576ec767da19842640476029717c3707a42634eb4a3284eb5e676113
+
+PREFIX=/opt/beszel
+DATA=/var/lib/beszel
+HUB_PORT=8090
+AGENT_LISTEN=127.0.0.1:45876
+ADMIN_FILE=/root/beszel-admin.txt
+ADMIN_EMAIL=admin@b760h.lan
+
+log() { echo "b760h-monitoring: $*"; }
+die() { log "ERROR: $*" >&2; exit 1; }
+
+fetch() { # url sha256 dest
+	curl -fsSL --retry 3 -o "$3" "$1" || die "download failed: $1"
+	echo "$2  $3" | sha256sum -c --quiet - || die "checksum mismatch: $1"
+}
+
+write_supervisor() {
+	# Restarts the daemon whenever it exits, so a crash never leaves the box unmonitored.
+	cat > "$PREFIX/supervise" <<'EOF'
+#!/bin/sh
+# supervise NAME ENVFILE COMMAND [ARGS...]  (written by b760h-monitoring)
+name=$1 env=$2; shift 2
+set -a; . "$env"; set +a
+log=/var/log/$name.log
+while :; do
+	"$@" >>"$log" 2>&1
+	echo "$(date '+%F %T') $name exited ($?), restarting in 5 s" >>"$log"
+	tail -n 500 "$log" > "$log.new" && cat "$log.new" > "$log" && rm -f "$log.new"
+	sleep 5
+done
+EOF
+	chmod 755 "$PREFIX/supervise"
+}
+
+write_initscript() { # name description env-file command [args]
+	name=$1 desc=$2 env=$3; shift 3
+	cat > "/etc/init.d/$name" <<EOF
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          $name
+# Required-Start:    \$network \$remote_fs \$time
+# Required-Stop:     \$network \$remote_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: $desc
+### END INIT INFO
+# Written by b760h-monitoring.
+. /lib/lsb/init-functions
+PIDFILE=/run/$name.pid
+[ -x $1 ] || exit 0
+case "\$1" in
+	start)
+		log_daemon_msg "Starting $desc" "$name"
+		if start-stop-daemon --status --pidfile \$PIDFILE; then log_end_msg 0; exit 0; fi
+		touch /var/log/$name.log && chown beszel:aid_inet /var/log/$name.log
+		start-stop-daemon --start --background --make-pidfile --pidfile \$PIDFILE \\
+			--chuid beszel:aid_inet --chdir $DATA --exec $PREFIX/supervise -- $name $env $*
+		log_end_msg \$?
+		;;
+	stop)
+		log_daemon_msg "Stopping $desc" "$name"
+		start-stop-daemon --stop --quiet --oknodo --pidfile \$PIDFILE --retry 5
+		pkill -u beszel -x "\$(basename $1)" 2>/dev/null
+		rm -f \$PIDFILE
+		log_end_msg 0
+		;;
+	restart|force-reload) "\$0" stop; "\$0" start ;;
+	status) start-stop-daemon --status --pidfile \$PIDFILE && echo "$name running" || { echo "$name stopped"; exit 3; } ;;
+	*) echo "Usage: \$0 {start|stop|restart|status}" >&2; exit 3 ;;
+esac
+exit 0
+EOF
+	chmod 755 "/etc/init.d/$name"
+	update-rc.d "$name" defaults >/dev/null
+}
+
+secret_env() { # file content: readable by root and the beszel user only
+	umask 077; printf '%s' "$2" > "$1"; umask 022
+	chown beszel:root "$1"; chmod 0400 "$1"
+}
+
+api() { # method path [json] -- uses $TOKEN when set
+	curl -fsS -X "$1" "http://127.0.0.1:$HUB_PORT$2" -H 'Content-Type: application/json' \
+		${TOKEN:+-H "Authorization: $TOKEN"} ${3:+-d "$3"}
+}
+
+json_field() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" | head -n1; }
+
+do_install() {
+	[ "$(id -u)" = 0 ] || die "run as root"
+	tmp=$(mktemp -d -p /var/tmp); trap 'rm -rf "$tmp"' EXIT
+	log "downloading Beszel v$VERSION (armv7)"
+	fetch "$BASE/$HUB_TGZ" "$HUB_SHA" "$tmp/hub.tgz"
+	fetch "$BASE/$AGENT_TGZ" "$AGENT_SHA" "$tmp/agent.tgz"
+	install -d -m 0755 "$PREFIX"
+	tar -xzf "$tmp/hub.tgz" -C "$tmp" && install -m 0755 "$tmp/beszel" "$PREFIX/beszel"
+	tar -xzf "$tmp/agent.tgz" -C "$tmp" && install -m 0755 "$tmp/beszel-agent" "$PREFIX/beszel-agent"
+
+	# The paranoid-network kernel only lets gid aid_inet (3003) open sockets.
+	id beszel >/dev/null 2>&1 || useradd --system --gid aid_inet --home-dir "$DATA" --shell /usr/sbin/nologin beszel
+	install -d -m 0750 -o beszel -g aid_inet "$DATA"
+
+	if [ ! -s "$ADMIN_FILE" ]; then
+		pass=$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-20)
+		umask 077
+		printf 'url=http://%s:%s\nemail=%s\npassword=%s\n' "$(hostname)" "$HUB_PORT" "$ADMIN_EMAIL" "$pass" > "$ADMIN_FILE"
+		umask 022
+	fi
+	email=$(sed -n 's/^email=//p' "$ADMIN_FILE")
+	pass=$(sed -n 's/^password=//p' "$ADMIN_FILE")
+
+	write_supervisor
+	# USER_EMAIL/USER_PASSWORD create the admin on a fresh hub; removed again once it exists.
+	secret_env /etc/default/beszel-hub "$(printf 'USER_EMAIL=%s\nUSER_PASSWORD=%s\nCHECK_UPDATES=true\n' "$email" "$pass")"
+	write_initscript beszel-hub "Beszel monitoring hub" /etc/default/beszel-hub \
+		"$PREFIX/beszel" serve --dir "$DATA/beszel_data" --http "0.0.0.0:$HUB_PORT"
+
+	log "starting the hub"
+	/etc/init.d/beszel-hub restart >/dev/null
+	i=0
+	until [ -s "$DATA/beszel_data/id_ed25519" ] && curl -fs "http://127.0.0.1:$HUB_PORT/api/health" >/dev/null; do
+		i=$((i + 1)); [ "$i" -lt 60 ] || die "hub did not start, see /var/log/beszel-hub.log"; sleep 1
+	done
+
+	# The agent only accepts the hub's key and listens on localhost only.
+	key=$(ssh-keygen -y -f "$DATA/beszel_data/id_ed25519")
+	install -d -m 0750 -o beszel -g aid_inet "$DATA/agent"
+	secret_env /etc/default/beszel-agent "$(printf 'KEY="%s"\nLISTEN=%s\nDATA_DIR=%s/agent\n' "$key" "$AGENT_LISTEN" "$DATA")"
+	write_initscript beszel-agent "Beszel monitoring agent" /etc/default/beszel-agent "$PREFIX/beszel-agent"
+	/etc/init.d/beszel-agent restart >/dev/null
+
+	# Register this box in the dashboard once.
+	auth=$(api POST /api/collections/users/auth-with-password \
+		"{\"identity\":\"$email\",\"password\":\"$pass\"}") || true
+	TOKEN=$(echo "$auth" | json_field token)
+	uid=$(echo "$auth" | sed -n 's/.*"record":{[^}]*"id":"\([^"]*\)".*/\1/p')
+	[ -n "$TOKEN" ] && [ -n "$uid" ] || die "cannot log in to the hub as $email (see $ADMIN_FILE)"
+	if api GET /api/collections/systems/records | grep -q "\"host\":\"${AGENT_LISTEN%:*}\""; then
+		log "system already registered"
+	else
+		api POST /api/collections/systems/records \
+			"{\"name\":\"$(hostname)\",\"host\":\"${AGENT_LISTEN%:*}\",\"port\":\"${AGENT_LISTEN#*:}\",\"users\":[\"$uid\"]}" >/dev/null \
+			|| die "cannot register the system: add it in the dashboard (host ${AGENT_LISTEN%:*}, port ${AGENT_LISTEN#*:})"
+		log "registered $(hostname) in the dashboard"
+	fi
+	secret_env /etc/default/beszel-hub "CHECK_UPDATES=true
+"
+	ip=$(ip -4 -o addr show eth0 | awk '!/192\.168\.2\.2\//{split($4,a,"/"); print a[1]; exit}')
+	log "done: open http://${ip:-<box-ip>}:$HUB_PORT  (login in $ADMIN_FILE)"
+}
+
+do_uninstall() {
+	for s in beszel-agent beszel-hub; do
+		[ -x "/etc/init.d/$s" ] && "/etc/init.d/$s" stop >/dev/null
+		update-rc.d -f "$s" remove >/dev/null 2>&1 || true
+		rm -f "/etc/init.d/$s" "/etc/default/$s"
+	done
+	rm -rf "$PREFIX"
+	log "removed (data kept in $DATA, login in $ADMIN_FILE)"
+}
+
+do_status() {
+	for s in beszel-hub beszel-agent; do
+		[ -x "/etc/init.d/$s" ] && "/etc/init.d/$s" status || echo "$s not installed"
+	done
+	ps -o pid,rss,comm -u beszel 2>/dev/null || true
+}
+
+case "${1:-}" in
+	install) do_install ;;
+	uninstall) do_uninstall ;;
+	status) do_status ;;
+	*) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
