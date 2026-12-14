@@ -1,0 +1,23 @@
+# build products and device data (never commit: large, and backups are unique to your box)
+/out/
+/backup/
+/input/
+/.tools/
+*.padded
+*.readback
+
+# local configuration and keys
+/config/b760h.conf
+/config/authorized_keys
+.env
+
+# python
+__pycache__/
+*.pyc
+
+# editors / OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store

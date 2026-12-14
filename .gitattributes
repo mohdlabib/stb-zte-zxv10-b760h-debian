@@ -1,0 +1,8 @@
+# Everything that runs on the box or in the Linux build container must keep LF endings,
+# even when the repository is checked out on Windows.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.img binary
+*.bin binary
+*.ext4 binary
+*.xz binary
