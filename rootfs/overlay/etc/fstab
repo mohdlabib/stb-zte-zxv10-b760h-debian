@@ -1,0 +1,5 @@
+# The root filesystem is found and mounted read-write by the boot ramdisk (/init),
+# so it is not listed here and is not checked at boot. If the card ever needs a check,
+# run "e2fsck -f" on it from another Linux machine.
+proc    /proc     proc   defaults                      0 0
+tmpfs   /tmp      tmpfs  nosuid,nodev,size=128m         0 0

@@ -1,0 +1,6 @@
+// Small storage, slow CPU: keep APT lean.
+APT::Install-Recommends "false";
+APT::Install-Suggests "false";
+Acquire::Languages "none";
+Acquire::GzipIndexes "true";
+Acquire::CompressionTypes::Order:: "gz";

@@ -1,0 +1,14 @@
+# B760H network configuration (ifupdown).
+#
+# eth0 always gets the fixed fallback address first, so the box is reachable over a direct
+# laptop cable (set the laptop to 192.168.2.1/24), then DHCP runs for normal router use.
+# dhclient keeps retrying in the background if no DHCP server answers.
+
+auto lo
+iface lo inet loopback
+
+auto eth0
+iface eth0 inet static
+    address @FALLBACK_CIDR@
+
+iface eth0 inet dhcp

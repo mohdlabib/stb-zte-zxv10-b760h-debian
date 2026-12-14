@@ -1,0 +1,5 @@
+# Sourced by dhclient-script: green network LED when a lease is bound, red otherwise.
+case "$reason" in
+	BOUND|RENEW|REBIND|REBOOT) /usr/local/sbin/b760h-led net green 2>/dev/null || true ;;
+	EXPIRE|FAIL|RELEASE|STOP|TIMEOUT) /usr/local/sbin/b760h-led net red 2>/dev/null || true ;;
+esac

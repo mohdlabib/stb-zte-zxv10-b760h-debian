@@ -1,0 +1,41 @@
+#!/bin/sh
+# Mount the stock Android partitions of the internal eMMC read-only under /mnt/android.
+# Gives access to vendor blobs (Wi-Fi firmware, modules, binaries) without booting Android.
+# Usage: b760h-android mount|umount|status
+set -eu
+
+BASE=/mnt/android
+# eMMC partition numbers from the B760H MBR/EBR (see docs/HARDWARE.md)
+PARTS="system:mmcblk0p5 cache:mmcblk0p6 data:mmcblk0p7 protect_f:mmcblk0p2 protect_s:mmcblk0p3"
+
+is_mounted() { grep -q " $1 " /proc/mounts; }
+
+do_mount() {
+	for entry in $PARTS; do
+		name=${entry%%:*}; dev=/dev/${entry#*:}
+		target=$BASE/$name
+		[ -b "$dev" ] || { echo "skip $name: $dev missing"; continue; }
+		is_mounted "$target" && continue
+		mkdir -p "$target"
+		if [ "/dev/$(cat /dev/.b760h-rootdev 2>/dev/null)" = "$dev" ]; then
+			echo "skip $name: $dev is the running root filesystem"
+			continue
+		fi
+		mount -t ext4 -o ro,noatime "$dev" "$target" && echo "mounted $dev on $target (ro)"
+	done
+}
+
+do_umount() {
+	for entry in $PARTS; do
+		target=$BASE/${entry%%:*}
+		is_mounted "$target" && umount "$target" && echo "unmounted $target"
+	done
+	return 0
+}
+
+case "${1:-status}" in
+	mount) do_mount ;;
+	umount) do_umount ;;
+	status) grep " $BASE/" /proc/mounts || echo "nothing mounted under $BASE" ;;
+	*) echo "usage: $0 mount|umount|status" >&2; exit 2 ;;
+esac

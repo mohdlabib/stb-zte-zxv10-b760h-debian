@@ -1,0 +1,21 @@
+#!/bin/sh
+# Reboot into Debian (default) or into the stock Android firmware for one boot.
+# Usage: b760h-reboot [debian|android]
+set -eu
+
+case "${1:-debian}" in
+	android)
+		mkdir -p /etc/b760h
+		: > /etc/b760h/boot-android-once
+		sync
+		echo "Next boot: stock Android (once). Debian returns on the following reboot."
+		;;
+	debian)
+		rm -f /etc/b760h/boot-android-once
+		;;
+	*)
+		echo "usage: $0 [debian|android]" >&2
+		exit 2
+		;;
+esac
+exec reboot

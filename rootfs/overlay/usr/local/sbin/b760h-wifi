@@ -1,0 +1,68 @@
+#!/bin/sh
+# EXPERIMENTAL: bring up the MediaTek combo Wi-Fi (MT6627 family, driven by the built-in WMT
+# kernel driver) without Android.
+#
+# The kernel driver needs a firmware patch download done by the vendor user-space helpers
+# (wmt_loader, 6620_launcher). They are Android (bionic) binaries, so we run them from the stock
+# system partition mounted read-only at /system. Once WMT is up, "echo 1 > /dev/wmtWifi" creates
+# wlan0, which Debian's wpa_supplicant (nl80211) can drive.
+#
+# Usage: b760h-wifi up|down|status
+#        Then: wpa_passphrase SSID PASSWORD > /etc/wpa_supplicant/wpa_supplicant-wlan0.conf
+#              and add "auto wlan0 / iface wlan0 inet dhcp / wpa-conf ..." to /etc/network/interfaces
+set -u
+
+log() { echo "b760h-wifi: $*"; }
+
+system_mount() {
+	[ -x /system/bin/linker ] && return 0
+	b760h-android mount >/dev/null || true
+	[ -d /mnt/android/system/bin ] || { log "stock system partition not available"; return 1; }
+	mkdir -p /system
+	mount --bind /mnt/android/system /system || return 1
+	[ -x /system/bin/linker ] || { log "no bionic linker in /system"; return 1; }
+}
+
+up() {
+	if [ -d /sys/class/net/wlan0 ]; then
+		log "wlan0 already present"
+		return 0
+	fi
+	system_mount || return 1
+	mdev -s 2>/dev/null
+	if ! pidof 6620_launcher >/dev/null 2>&1; then
+		[ -x /system/bin/wmt_loader ] && { log "running wmt_loader"; /system/bin/wmt_loader || true; sleep 1; mdev -s 2>/dev/null; }
+		if [ -x /system/bin/6620_launcher ]; then
+			log "starting 6620_launcher"
+			/system/bin/6620_launcher -m 4 -p /system/etc/firmware/ >/var/log/6620_launcher.log 2>&1 &
+		else
+			log "6620_launcher not found in /system/bin"
+			return 1
+		fi
+	fi
+	i=0
+	while [ ! -d /sys/class/net/wlan0 ] && [ $i -lt 30 ]; do
+		[ -e /dev/wmtWifi ] && echo 1 > /dev/wmtWifi 2>/dev/null
+		sleep 1
+		i=$((i + 1))
+	done
+	if [ -d /sys/class/net/wlan0 ]; then
+		log "wlan0 is up"
+		return 0
+	fi
+	log "wlan0 did not appear (see /var/log/6620_launcher.log and dmesg | grep -i wmt)"
+	return 1
+}
+
+down() {
+	ip link set wlan0 down 2>/dev/null
+	[ -e /dev/wmtWifi ] && echo 0 > /dev/wmtWifi 2>/dev/null
+	log "wlan0 down"
+}
+
+case "${1:-status}" in
+	up) up ;;
+	down) down ;;
+	status) [ -d /sys/class/net/wlan0 ] && log "wlan0 present" || log "wlan0 absent" ;;
+	*) echo "usage: $0 up|down|status" >&2; exit 2 ;;
+esac

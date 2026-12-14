@@ -1,0 +1,84 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          b760h-early
+# Required-Start:    mountkernfs
+# Required-Stop:
+# X-Start-Before:    mountdevsubfs checkroot hostname networking
+# Default-Start:     S
+# Default-Stop:
+# Short-Description: ZTE B760H hardware bring-up
+# Description:       Device hotplug (mdev), ZTE reboot-watchdog handshake, eth0 MAC
+#                    address, zram swap and front-panel LEDs.
+### END INIT INFO
+
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin
+. /lib/lsb/init-functions
+
+ZRAM_SIZE_MB=384
+SET_MAC_FROM_CMDLINE=1
+USE_LEDS=1
+WIFI_AUTOSTART=0
+[ -r /etc/default/b760h ] && . /etc/default/b760h
+
+setup_hotplug() {
+	if busybox --list 2>/dev/null | grep -qx mdev; then
+		echo /sbin/mdev > /proc/sys/kernel/hotplug
+		mdev -s
+	else
+		log_warning_msg "busybox has no mdev applet: no device hotplug"
+	fi
+}
+
+disarm_watchdog() {
+	# The boot ramdisk already did this; repeat it in case Debian was started another way.
+	rc=1
+	for _try in 1 2 3; do
+		ztebw -q -t 2000
+		rc=$?
+		[ "$rc" = 0 ] && return 0
+		[ "$rc" = 2 ] && return 0   # kernel without ZTE monitor: nothing to do
+		sleep 1
+	done
+	log_warning_msg "ZTE watchdog handshake failed (rc=$rc): the box may reboot after ~6 min"
+	return 1
+}
+
+set_mac() {
+	[ "$SET_MAC_FROM_CMDLINE" = 1 ] || return 0
+	mac=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^mac=//p' | head -n1)
+	case "$mac" in
+		[0-9A-Fa-f][0-9A-Fa-f]:*:*:*:*:[0-9A-Fa-f][0-9A-Fa-f]) ;;
+		*) return 0 ;;
+	esac
+	ip link set dev eth0 down 2>/dev/null
+	ip link set dev eth0 address "$mac" 2>/dev/null || log_warning_msg "cannot set eth0 MAC $mac"
+}
+
+setup_zram() {
+	[ "${ZRAM_SIZE_MB:-0}" -gt 0 ] 2>/dev/null || return 0
+	[ -e /sys/block/zram0/disksize ] || return 0
+	grep -q '^/dev/zram0 ' /proc/swaps && return 0
+	[ -b /dev/zram0 ] || mknod /dev/zram0 b "$(cut -d: -f1 /sys/block/zram0/dev)" "$(cut -d: -f2 /sys/block/zram0/dev)"
+	echo $((ZRAM_SIZE_MB * 1024 * 1024)) > /sys/block/zram0/disksize 2>/dev/null || return 0
+	mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p 100 /dev/zram0
+}
+
+case "$1" in
+	start)
+		log_action_begin_msg "B760H hardware bring-up"
+		setup_hotplug
+		disarm_watchdog
+		set_mac
+		setup_zram
+		[ "$USE_LEDS" = 1 ] && b760h-led power green && b760h-led net red
+		[ "$WIFI_AUTOSTART" = 1 ] && (b760h-wifi up >/var/log/b760h-wifi.log 2>&1 &)
+		log_action_end_msg 0
+		;;
+	stop|restart|force-reload|status)
+		;;
+	*)
+		echo "Usage: $0 start" >&2
+		exit 3
+		;;
+esac
+exit 0

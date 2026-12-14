@@ -1,0 +1,72 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          b760h-firstboot
+# Required-Start:    mountall b760h-early
+# Required-Stop:
+# X-Start-Before:    networking
+# Default-Start:     S
+# Default-Stop:
+# Short-Description: Grow the microSD root partition to the whole card
+# Description:       Phase 1 grows partition 1 in the MBR and reboots (Linux 3.4 cannot
+#                    re-read the table of a busy disk). Phase 2 grows ext4 online.
+### END INIT INFO
+
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+. /lib/lsb/init-functions
+
+STATE_DIR=/var/lib/b760h
+STATE=$STATE_DIR/firstboot
+
+root_part() {
+	# written by the boot ramdisk, e.g. "mmcblk1p1"
+	[ -r /dev/.b760h-rootdev ] && cat /dev/.b760h-rootdev
+}
+
+grow() {
+	mkdir -p "$STATE_DIR"
+	state=$(cat "$STATE" 2>/dev/null)
+	[ "$state" = done ] && return 0
+
+	part=$(root_part)
+	case "$part" in
+		mmcblk[0-9]p[0-9]*) ;;
+		*) echo done > "$STATE"; return 0 ;;
+	esac
+	disk=${part%p*}
+	num=${part##*p}
+	# Never touch the internal eMMC partition layout.
+	[ "$disk" = mmcblk0 ] && { echo done > "$STATE"; return 0; }
+
+	disk_sectors=$(cat "/sys/block/$disk/size")
+	start=$(cat "/sys/block/$disk/$part/start")
+	size=$(cat "/sys/block/$disk/$part/size")
+	free=$((disk_sectors - start - size))
+
+	if [ "$state" != partition-grown ] && [ "$free" -gt 20480 ]; then
+		log_action_msg "Growing /dev/$part to fill the card (reboot follows)"
+		if echo ", +" | sfdisk --force --no-reread --no-tell-kernel -N "$num" "/dev/$disk" >/var/log/b760h-firstboot.log 2>&1; then
+			echo partition-grown > "$STATE"
+			sync
+			reboot
+			exit 0
+		fi
+		log_failure_msg "sfdisk failed, see /var/log/b760h-firstboot.log"
+		echo done > "$STATE"
+		return 1
+	fi
+
+	log_action_msg "Growing ext4 on /dev/$part"
+	if resize2fs "/dev/$part" >>/var/log/b760h-firstboot.log 2>&1; then
+		log_success_msg "root filesystem now uses the whole card"
+	else
+		log_failure_msg "resize2fs failed, see /var/log/b760h-firstboot.log"
+	fi
+	echo done > "$STATE"
+}
+
+case "$1" in
+	start) grow ;;
+	stop|restart|force-reload|status) ;;
+	*) echo "Usage: $0 start" >&2; exit 3 ;;
+esac
+exit 0

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Front-panel LEDs of the ZTE B760H (ZTE kernel driver under /proc/ledlight).
+# Usage: b760h-led power|net green|red|off
+set -eu
+
+usage() { echo "usage: $0 power|net green|red|off" >&2; exit 2; }
+[ $# -eq 2 ] || usage
+
+case "$1" in power|net) led=$1 ;; *) usage ;; esac
+base=/proc/ledlight
+[ -d "$base" ] || { echo "$0: $base not present (not a B760H kernel?)" >&2; exit 1; }
+
+set_led() { [ -w "$base/$1/state" ] && echo "$2" > "$base/$1/state"; }
+
+case "$2" in
+	green) set_led "${led}red" off; set_led "${led}green" on ;;
+	red)   set_led "${led}green" off; set_led "${led}red" on ;;
+	off)   set_led "${led}green" off; set_led "${led}red" off ;;
+	*) usage ;;
+esac

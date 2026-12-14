@@ -1,0 +1,14 @@
+# B760H hardware settings, read by /etc/init.d/b760h-early.
+
+# Compressed swap in RAM (MiB). 0 disables zram swap.
+ZRAM_SIZE_MB=384
+
+# Set the eth0 MAC address from the "mac=" value LK passes on the kernel command line.
+SET_MAC_FROM_CMDLINE=1
+
+# Drive the front-panel LEDs (power/network).
+USE_LEDS=1
+
+# Bring up the MediaTek combo Wi-Fi at boot (EXPERIMENTAL, needs the stock Android
+# system partition, see /usr/local/sbin/b760h-wifi).
+WIFI_AUTOSTART=0

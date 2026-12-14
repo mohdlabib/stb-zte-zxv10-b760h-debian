@@ -1,0 +1,53 @@
+# Debian packages installed on top of "mmdebstrap --variant=minbase".
+# One package per line, comments allowed. Recommends are NOT installed.
+#
+# The stock kernel is Linux 3.4: systemd/udev/eudev cannot run on it, so the system uses
+# sysvinit + busybox mdev. Keep that in mind before adding packages that hard-depend on systemd.
+
+# init system
+sysvinit-core
+sysv-rc
+initscripts
+
+# devices (mdev), syslog, rescue tools - busybox-static is also copied into the boot ramdisk
+busybox-static
+busybox-syslogd
+
+# networking
+ifupdown
+isc-dhcp-client
+iproute2
+iputils-ping
+netbase
+ethtool
+ca-certificates
+curl
+
+# remote access (dropbear: no seccomp dependency, small RAM footprint)
+dropbear
+openssh-sftp-server
+
+# time: the box has no battery-backed RTC
+chrony
+fake-hwclock
+cron
+tzdata
+
+# storage / maintenance
+e2fsprogs
+fdisk
+kmod
+procps
+psmisc
+usbutils
+xz-utils
+
+# wifi userland (driver bring-up is experimental, see b760h-wifi)
+wpasupplicant
+iw
+
+# convenience
+nano
+less
+htop
+sudo
