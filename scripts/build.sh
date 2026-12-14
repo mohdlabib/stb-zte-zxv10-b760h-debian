@@ -50,7 +50,8 @@ if ! git -C "$ROOT" diff --quiet 2>/dev/null; then VERSION="$VERSION-dirty"; fi
 echo "==> building on $REMOTE (nice 10, ${CPUS} CPUs)"
 # shellcheck disable=SC2029  # variables are meant to expand locally
 ssh "$REMOTE" "set -e; cd ~/$RDIR/src
-	nice -n 10 docker build -q -t $IMAGE build
+	# BuildKit over a non-interactive ssh session can drop its session (\"no such job\"): retry once
+	nice -n 10 docker build --progress=plain -t $IMAGE build >build.log 2>&1 || nice -n 10 docker build --progress=plain -t $IMAGE build >build.log 2>&1 || { tail -30 build.log; exit 1; }
 	nice -n 10 docker run ${DOCKER_RUN_ARGS[*]} -e HOST_UID=\$(id -u) -e HOST_GID=\$(id -g) \
 		-e B760H_VERSION=$VERSION -v \$PWD:/src:ro -v ~/$RDIR/out:/out $IMAGE"
 
