@@ -1,0 +1,17 @@
+#!/bin/sh
+# Keep a daemon running: restart it 5 s after it exits, log to /var/log/NAME.log (last 500 lines).
+# sysvinit has no Restart=, so every long-running service of this image runs under this loop.
+#
+# Usage: b760h-supervise NAME ENVFILE COMMAND [ARGS...]   (ENVFILE: /dev/null for none)
+name=$1 env=$2
+shift 2
+set -a
+. "$env"
+set +a
+log=/var/log/$name.log
+while :; do
+	"$@" >>"$log" 2>&1
+	echo "$(date '+%F %T') $name exited ($?), restarting in 5 s" >>"$log"
+	tail -n 500 "$log" > "$log.new" && cat "$log.new" > "$log" && rm -f "$log.new"
+	sleep 5
+done

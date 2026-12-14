@@ -1,0 +1,235 @@
+#!/bin/sh
+# CasaOS dashboard on the B760H, without Docker and without systemd.
+#
+# The official installer (get.casaos.io) needs systemd and Docker. Linux 3.4 runs neither, so this
+# installs the same CasaOS packages (pinned, sha256-verified) and runs their services under
+# sysvinit. What works: dashboard, file manager, storage/disk view, Samba shares, system widgets,
+# settings and the CasaOS user account. What cannot work: the App Store and every app, because
+# they are Docker containers and the kernel has no namespaces or overlayfs.
+#
+# Usage: b760h-casaos install | uninstall | status
+# Dashboard: http://<box-ip>:${CASAOS_PORT:-80}   (create the account on first visit)
+set -eu
+
+CASAOS_PORT=${CASAOS_PORT:-80}
+GH=https://github.com/IceWhaleTech
+# same package set and versions as get.casaos.io (CasaOS 0.4.15, UI 0.4.25)
+PACKAGES="
+CasaOS-Gateway/releases/download/v0.4.9-alpha4/linux-arm-7-casaos-gateway-v0.4.9-alpha4.tar.gz a9028a0bdb8e0bc38f0b85910cd588d983a0af88d4b43dd047d6059552ce1e9b
+CasaOS-MessageBus/releases/download/v0.4.4-3-alpha2/linux-arm-7-casaos-message-bus-v0.4.4-3-alpha2.tar.gz b608c4dd601a0c41608eb1a443e83b5b85b9b4b89bacfb20e6174333fac2a065
+CasaOS-UserService/releases/download/v0.4.8/linux-arm-7-casaos-user-service-v0.4.8.tar.gz 6228e6a6cdf625ce775a7405516822e50bfe6773fc6ee267fc21440686fdd1bb
+CasaOS-LocalStorage/releases/download/v0.4.4/linux-arm-7-casaos-local-storage-v0.4.4.tar.gz 4499289a19c078c9016bf6a6defb167b559aae6594b8035feaa5345c372b9b6d
+CasaOS-AppManagement/releases/download/v0.4.10-alpha2/linux-arm-7-casaos-app-management-v0.4.10-alpha2.tar.gz 9229b04f0bb62c76806578efcd84fea3df05c5473e51c6b1972aa92f216b9fad
+CasaOS/releases/download/v0.4.15/linux-arm-7-casaos-v0.4.15.tar.gz e294232d173ba6102c658ad3af2f7eec53c6a24188b2f03a046a57263f593fb7
+CasaOS-CLI/releases/download/v0.4.4-3-alpha1/linux-arm-7-casaos-cli-v0.4.4-3-alpha1.tar.gz 3a92be9f37471c89e28cf30f32864aa93816a54dc28440645c48369f598a1b3e
+CasaOS-UI/releases/download/v0.4.25/linux-all-casaos-v0.4.25.tar.gz 390d399ba89aeba9ce2747ea58348acb0c86740fb55a6e617eb42a1d3f715bf5
+CasaOS-AppStore/releases/download/v0.4.5/linux-all-appstore-v0.4.5.tar.gz 4f346a057097c09706813052c3ef5d0ef49b609aea320b4fcf3af7609b3957b5
+"
+# order follows the After= lines of the systemd units; app-management is left out: without Docker
+# it only crash-loops. rclone backs the cloud-drive mounts of the file manager.
+SERVICES="gateway message-bus user-service rclone casaos local-storage"
+DEPS="smartmontools parted ntfs-3g net-tools samba cifs-utils mergerfs unzip wget"
+# Debian's rclone 1.60 cannot serve the rc API on a unix socket; CasaOS pins 1.61.1
+RCLONE_ZIP=https://downloads.rclone.org/v1.61.1/rclone-v1.61.1-linux-arm-v7.zip
+RCLONE_SHA256=1e5f2c14000b2ad8d9360ee4c6c79696711e57be953a23f122becabaab1a3f2f
+RCLONE=/usr/local/bin/rclone
+MANIFEST=/var/lib/casaos/manifest
+
+log() { echo "b760h-casaos: $*"; }
+die() { log "ERROR: $*" >&2; exit 1; }
+
+SHIM=/usr/local/bin/systemctl
+SAMBA_SHIM=/usr/local/lib/b760h-noreuseport.so
+SAMBA_SHIM_SRC=/usr/local/share/b760h/noreuseport.c
+
+# Samba 4.17 aborts when SO_REUSEPORT (Linux 3.9+) is missing; preload a shim for smbd only.
+samba_shim() {
+	if [ ! -f "$SAMBA_SHIM" ]; then
+		[ -f "$SAMBA_SHIM_SRC" ] || die "missing $SAMBA_SHIM_SRC"
+		log "building $SAMBA_SHIM (Samba needs SO_REUSEPORT, Linux 3.4 lacks it)"
+		had_gcc=1
+		command -v gcc >/dev/null || { had_gcc=; apt-get install -y --no-install-recommends gcc libc6-dev >/dev/null; }
+		gcc -shared -fPIC -O2 -o "$SAMBA_SHIM.new" "$SAMBA_SHIM_SRC" -ldl
+		[ -n "$had_gcc" ] || apt-get purge -y --auto-remove gcc libc6-dev >/dev/null 2>&1 || true
+		LD_PRELOAD="$SAMBA_SHIM.new" /bin/true || die "shim self-test failed"
+		mv "$SAMBA_SHIM.new" "$SAMBA_SHIM"
+	fi
+	grep -qs b760h-noreuseport /etc/default/samba ||
+		echo "export LD_PRELOAD=$SAMBA_SHIM  # b760h-casaos: Linux 3.4 has no SO_REUSEPORT" >> /etc/default/samba
+	/etc/init.d/smbd restart >/dev/null 2>&1 || true
+	pgrep -x smbd >/dev/null || log "WARNING: smbd did not start, see /var/log/samba/log.smbd"
+}
+
+# CasaOS helper scripts call "systemctl restart smbd" and the like; map those onto /etc/init.d.
+write_shim() {
+	command -v systemctl >/dev/null && [ "$(command -v systemctl)" != "$SHIM" ] && return 0
+	cat > "$SHIM" <<'EOF'
+#!/bin/sh
+# systemctl shim for CasaOS on sysvinit, written by b760h-casaos. Unknown units fail with 5.
+act= units=
+for a; do
+	case $a in
+		-*) ;;
+		*) if [ -z "$act" ]; then act=$a; else units="$units ${a%.service}"; fi ;;
+	esac
+done
+rc=0
+for u in $units; do
+	s=/etc/init.d/$u
+	[ -x "$s" ] || { rc=5; continue; }
+	case $act in
+		start|stop|restart|reload|status) "$s" "$act" >/dev/null 2>&1 || rc=$? ;;
+		is-active) if "$s" status >/dev/null 2>&1; then echo active; else echo inactive; rc=3; fi ;;
+		enable|disable) update-rc.d "$u" "$act" >/dev/null 2>&1 || rc=$? ;;
+	esac
+done
+exit $rc
+EOF
+	chmod 755 "$SHIM"
+}
+
+svc_name() { if [ "$1" = casaos ]; then echo casaos; else echo "casaos-$1"; fi; }
+bin_of() { case "$1" in casaos) echo /usr/bin/casaos ;; rclone) echo "$RCLONE" ;; *) echo "/usr/bin/casaos-$1" ;; esac; }
+args_of() {
+	case "$1" in
+		gateway) echo "" ;;
+		casaos) echo "-c /etc/casaos/casaos.conf" ;;
+		rclone) echo "rcd --rc-addr unix:///var/run/rclone/rclone.sock --rc-no-auth" ;;
+		*) echo "-c /etc/casaos/$1.conf" ;;
+	esac
+}
+
+write_initscript() { # service previous-service
+	name=$(svc_name "$1")
+	after=${2:+$(svc_name "$2")}
+	cat > "/etc/init.d/$name" <<EOF
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          $name
+# Required-Start:    \$network \$remote_fs \$time $after
+# Required-Stop:     \$network \$remote_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: CasaOS $1
+### END INIT INFO
+# Written by b760h-casaos (replaces the systemd unit).
+. /lib/lsb/init-functions
+PIDFILE=/run/$name.pid
+[ -x $(bin_of "$1") ] || exit 0
+case "\$1" in
+	start)
+		start-stop-daemon --status --pidfile \$PIDFILE && exit 0
+		mkdir -p /var/run/casaos /var/run/rclone
+$( [ "$1" = rclone ] && printf '\t\trm -f /var/run/rclone/rclone.sock\n' )
+		log_daemon_msg "Starting CasaOS $1" "$name"
+		start-stop-daemon --start --background --make-pidfile --pidfile \$PIDFILE \\
+			--exec /usr/local/sbin/b760h-supervise -- $name /dev/null $(bin_of "$1") $(args_of "$1")
+		log_end_msg \$?
+		;;
+	stop)
+		log_daemon_msg "Stopping CasaOS $1" "$name"
+		start-stop-daemon --stop --quiet --oknodo --pidfile \$PIDFILE --retry 5
+		pkill -f "^$(bin_of "$1") " 2>/dev/null; pkill -fx "$(bin_of "$1")" 2>/dev/null
+		for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "^$(bin_of "$1")( |\$)" >/dev/null || break; sleep 1; done
+		rm -f \$PIDFILE
+		log_end_msg 0
+		;;
+	restart|force-reload) "\$0" stop; "\$0" start ;;
+	status) start-stop-daemon --status --pidfile \$PIDFILE && echo "$name running" || { echo "$name stopped"; exit 3; } ;;
+	*) echo "Usage: \$0 {start|stop|restart|status}" >&2; exit 3 ;;
+esac
+exit 0
+EOF
+	chmod 755 "/etc/init.d/$name"
+	update-rc.d "$name" defaults >/dev/null
+}
+
+
+do_install() {
+	[ "$(id -u)" = 0 ] || die "run as root"
+	log "installing dependencies: $DEPS"
+	DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $DEPS >/dev/null
+
+	tmp=$(mktemp -d -p /var/tmp); trap 'rm -rf "$tmp"' EXIT
+	echo "$PACKAGES" | while read -r path sum; do
+		[ -n "$path" ] || continue
+		f=$tmp/$(basename "$path")
+		log "downloading $(basename "$path")"
+		curl -fsSL --retry 3 -o "$f" "$GH/$path" || die "download failed: $path"
+		echo "$sum  $f" | sha256sum -c --quiet - || die "checksum mismatch: $path"
+		tar -xzf "$f" -C "$tmp"
+	done
+	if ! "$RCLONE" version 2>/dev/null | grep -q "^rclone v1.61.1$"; then
+		log "downloading rclone v1.61.1"
+		curl -fsSL --retry 3 -o "$tmp/rclone.zip" "$RCLONE_ZIP" || die "download failed: rclone"
+		echo "$RCLONE_SHA256  $tmp/rclone.zip" | sha256sum -c --quiet - || die "checksum mismatch: rclone"
+		unzip -q -j -o "$tmp/rclone.zip" "*/rclone" -d "$tmp/rc"
+		install -m 755 "$tmp/rc/rclone" "$RCLONE"
+	fi
+	sysroot=$tmp/build/sysroot
+	[ -d "$sysroot" ] || die "unexpected package layout"
+
+	for s in $SERVICES app-management; do
+		[ -x "/etc/init.d/$(svc_name "$s")" ] && "/etc/init.d/$(svc_name "$s")" stop >/dev/null 2>&1 || true
+	done
+	# systemd units are useless here; everything else goes to / like the official installer does
+	rm -rf "$sysroot/usr/lib/systemd"
+	mkdir -p "$sysroot/var/lib/casaos"
+	(cd "$sysroot" && find . -type f | cut -c2-) > "$sysroot/var/lib/casaos/manifest"
+	cp -rf "$sysroot"/* /
+
+	for f in /etc/casaos/*.sample; do
+		[ -f "${f%.sample}" ] || cp "$f" "${f%.sample}"
+	done
+	sed -i "s/^port=.*/port=$CASAOS_PORT/" /etc/casaos/gateway.ini
+	chmod +x /etc/casaos/start.d/*.sh 2>/dev/null || true
+
+	write_shim
+	samba_shim
+	prev=
+	for s in $SERVICES; do
+		write_initscript "$s" "$prev"
+		prev=$s
+	done
+	for s in $SERVICES; do
+		"/etc/init.d/$(svc_name "$s")" start >/dev/null
+		sleep 3
+	done
+	# the image is a monitoring-light server: keep nmbd (NetBIOS browsing) off, smbd serves the shares
+	update-rc.d nmbd disable >/dev/null 2>&1 || true
+	/etc/init.d/nmbd stop >/dev/null 2>&1 || true
+	ip=$(ip -4 -o addr show eth0 | awk '!/192\.168\.2\.2\//{split($4,a,"/"); print a[1]; exit}')
+	log "done: open http://${ip:-<box-ip>}$( [ "$CASAOS_PORT" = 80 ] || echo ":$CASAOS_PORT") and create your account"
+	log "App Store apps cannot run here (they need Docker); see docs/USAGE.md"
+}
+
+do_uninstall() {
+	for s in $SERVICES app-management; do
+		n=$(svc_name "$s")
+		[ -x "/etc/init.d/$n" ] && "/etc/init.d/$n" stop >/dev/null 2>&1
+		update-rc.d -f "$n" remove >/dev/null 2>&1 || true
+		rm -f "/etc/init.d/$n"
+	done
+	if [ -s "$MANIFEST" ]; then
+		while read -r f; do rm -f "$f"; done < "$MANIFEST"
+	fi
+	grep -qs "written by b760h-casaos" "$SHIM" && rm -f "$SHIM"
+	sed -i "/b760h-noreuseport/d" /etc/default/samba 2>/dev/null || true
+	rm -f "$SAMBA_SHIM"
+	log "removed CasaOS (settings kept in /etc/casaos and /var/lib/casaos; apt packages kept)"
+}
+
+do_status() {
+	for s in $SERVICES; do
+		n=$(svc_name "$s")
+		[ -x "/etc/init.d/$n" ] && "/etc/init.d/$n" status || echo "$n not installed"
+	done
+	ps -o pid,rss,comm -C casaos,casaos-gateway,casaos-message-bus,casaos-user-service,casaos-local-storage,rclone 2>/dev/null || true
+}
+
+case "${1:-}" in
+	install) do_install ;;
+	uninstall) do_uninstall ;;
+	status) do_status ;;
+	*) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

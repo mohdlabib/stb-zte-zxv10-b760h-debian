@@ -121,6 +121,7 @@ cat > /etc/motd <<EOF
   Kernel: stock ZTE/MediaTek 3.4 (no systemd; sysvinit + busybox mdev)
 
   b760h-monitoring install   web dashboard on port 8090 (Beszel)
+  b760h-casaos install       CasaOS dashboard on port 80 (no App Store: needs Docker)
   b760h-reboot android       boot stock Android once
   b760h-led power|net        front-panel LEDs
   b760h-android mount        stock Android partitions (read-only) under /mnt/android
