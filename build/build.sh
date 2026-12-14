@@ -76,7 +76,11 @@ load_config() {
 		die "invalid B760H_USER"
 	fi
 	STOCK_BOOT=$SRC/$B760H_STOCK_BOOT
-	[ -f "$STOCK_BOOT" ] || die "stock boot image not found: $B760H_STOCK_BOOT (back up YOUR BOOTIMG first, see docs/INSTALL.md)"
+	if [ ! -f "$STOCK_BOOT" ]; then
+		warn "stock boot image $B760H_STOCK_BOOT not found: skipping boot-debian.img."
+		warn "After backing up YOUR BOOTIMG run: python tools/b760h.py build-boot"
+		STOCK_BOOT=""
+	fi
 }
 
 # ------------------------------------------------------------------------------ binfmt
@@ -183,20 +187,29 @@ customize_rootfs() {
 	umask 022
 }
 
-build_boot_image() {
-	log "building boot-debian.img from $B760H_STOCK_BOOT"
-	local ird=$WORK/initramfs bb="$ROOTFS/bin/busybox"
+# Ramdisk overlay (init, boot.conf, static busybox + ztebw). Exported to out/initramfs so the boot
+# image can also be (re)built later on any OS with: python tools/b760h.py build-boot
+build_initramfs_overlay() {
+	log "assembling ramdisk overlay"
+	local ird=$OUT/initramfs bb="$ROOTFS/bin/busybox"
 	file -L "$bb" | grep -q 'statically linked' || die "rootfs busybox is not static (is busybox-static installed?)"
-	rm -rf "$ird" "$WORK/stock"
+	rm -rf "$ird"
 	install -d "$ird/bin"
 	install -m 0755 "$SRC/initramfs/init" "$ird/init"
 	sed "s/^ROOT_LABEL=.*/ROOT_LABEL=\"$B760H_ROOT_LABEL\"/" "$SRC/initramfs/boot.conf" > "$ird/boot.conf"
 	sed -i 's/\r$//' "$ird/init" "$ird/boot.conf"
 	install -m 0755 "$bb" "$ird/bin/busybox"
 	install -m 0755 "$WORK/ztebw" "$ird/bin/ztebw"
-	for applet in sh mount umount switch_root blkid mknod; do
+	for applet in sh mount umount switch_root blkid mknod sleep mv; do
 		"$ird/bin/busybox" --list | grep -qx "$applet" || die "busybox lacks applet '$applet' needed by /init"
 	done
+}
+
+build_boot_image() {
+	[ -n "$STOCK_BOOT" ] || return 0
+	log "building boot-debian.img from $B760H_STOCK_BOOT"
+	local ird=$OUT/initramfs
+	rm -rf "$WORK/stock"
 
 	python3 "$SRC/tools/mtkimg.py" info "$STOCK_BOOT"
 	python3 "$SRC/tools/mtkimg.py" unpack "$STOCK_BOOT" "$WORK/stock"
@@ -236,10 +249,11 @@ write_info() {
 		echo "version=$B760H_VERSION"
 		echo "build_date=$B760H_BUILD_DATE"
 		echo "suite=$B760H_SUITE"
-		echo "stock_boot_sha256=$(sha256sum "$STOCK_BOOT" | cut -d' ' -f1)"
+		[ -z "$STOCK_BOOT" ] || echo "stock_boot_sha256=$(sha256sum "$STOCK_BOOT" | cut -d' ' -f1)"
 		echo "rootfs_used=$(du -sh --apparent-size "$ROOTFS" | cut -f1)"
 	} > "$OUT/build-info.txt"
-	(cd "$OUT" && sha256sum boot-debian.img boot-stock.img b760h-sdcard.img rootfs.ext4 > SHA256SUMS)
+	(cd "$OUT" && sha256sum $(ls boot-debian.img boot-stock.img 2>/dev/null) b760h-sdcard.img rootfs.ext4 \
+		initramfs/init initramfs/boot.conf initramfs/bin/busybox initramfs/bin/ztebw > SHA256SUMS)
 }
 
 main() {
@@ -250,6 +264,7 @@ main() {
 	build_rootfs
 	install_overlay
 	customize_rootfs
+	build_initramfs_overlay
 	build_boot_image
 	build_sdcard_image
 	write_info

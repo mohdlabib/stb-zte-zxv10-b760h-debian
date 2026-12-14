@@ -144,6 +144,26 @@ class B760HToolTests(unittest.TestCase):
             self.assertTrue(Path(td, "p", "BOOTIMG.bin").exists())
             self.assertIn("BOOTIMG.bin", Path(td, "p", "SHA256SUMS").read_text())
 
+    def test_build_boot_from_overlay_and_refuses_double_wrap(self):
+        with tempfile.TemporaryDirectory() as td:
+            stock = Path(td, "boot.img")
+            stock.write_bytes(make_boot_image())
+            ov = Path(td, "initramfs")
+            (ov / "bin").mkdir(parents=True)
+            for rel, data in (("init", b"#!/b760h/bin/busybox sh\n"), ("boot.conf", b"X=1\n"),
+                              ("bin/busybox", b"\x7fELF"), ("bin/ztebw", b"\x7fELF")):
+                (ov / rel).write_bytes(data)
+            out = Path(td, "out", "boot-debian.img")
+            argv = ["build-boot", "--stock", str(stock), "--overlay", str(ov), "--out", str(out)]
+            self.assertEqual(b760h.main(argv), 0)
+            self.assertEqual(out.stat().st_size, 0x1000000)
+            img = mtkimg.BootImage.parse(out.read_bytes())
+            names = {e.name for e in mtkimg.cpio_read(mtkimg.mtk_unwrap(img.ramdisk)[1])}
+            self.assertTrue({"init", "init.stock", "b760h/bin/ztebw"} <= names)
+            # feeding the result back as "stock" must be refused
+            argv2 = ["build-boot", "--stock", str(out), "--overlay", str(ov), "--out", str(Path(td, "x.img"))]
+            self.assertEqual(b760h.main(argv2), 1)
+
     def test_split_dump_detects_wrong_layout(self):
         parts = b760h.load_scatter()
         with tempfile.TemporaryDirectory() as td:

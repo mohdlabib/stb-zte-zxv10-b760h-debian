@@ -9,6 +9,7 @@ installed into a private virtualenv (.tools/venv) by "setup".
     python tools/b760h.py doctor                check python, mtkclient, UsbDk (Windows)
     python tools/b760h.py backup                full eMMC dump + per-partition split + checks
     python tools/b760h.py split  <emmc.bin>     split an existing dump using device/scatter.txt
+    python tools/b760h.py build-boot            input/boot.img + out/initramfs -> out/boot-debian.img
     python tools/b760h.py flash-boot <img>      write a boot image to BOOTIMG (needs a backup)
     python tools/b760h.py restore-boot [img]    write the backed-up stock BOOTIMG back
     python tools/b760h.py partitions            print the partition map
@@ -255,6 +256,34 @@ def cmd_split(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_build_boot(args: argparse.Namespace) -> int:
+    stock = Path(args.stock)
+    overlay = Path(args.overlay)
+    out = Path(args.out)
+    if not stock.exists():
+        raise B760HError(f"{stock} not found: run 'backup' first (it copies your BOOTIMG there)")
+    for rel in ("init", "boot.conf", "bin/busybox", "bin/ztebw"):
+        if not (overlay / rel).is_file():
+            raise B760HError(f"{overlay / rel} missing: run the Docker build first (scripts/build.sh)")
+    stock_blob = stock.read_bytes()
+    img = check_boot_partition(stock_blob, str(stock))
+    stock_names = {e.name for e in mtkimg.cpio_read(mtkimg.mtk_unwrap(img.ramdisk)[1])}
+    if "init.stock" in stock_names or "b760h/bin/busybox" in stock_names:
+        raise B760HError(f"{stock} already contains the dual-boot ramdisk; use the STOCK image")
+    ramdisk, _log = mtkimg.build_ramdisk(img.ramdisk, overlay, ROOT / "initramfs" / "manifest.txt")
+    img.ramdisk = ramdisk
+    blob = img.build()
+    part = load_scatter()["BOOTIMG"]
+    if len(blob) > part.size:
+        raise B760HError(f"boot image is {len(blob)} bytes, BOOTIMG holds {part.size}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(blob + b"\x00" * (part.size - len(blob)))
+    check_boot_partition(out.read_bytes(), str(out))
+    shutil.copyfile(stock, out.with_name("boot-stock.img"))
+    print(f"wrote {out} ({len(blob)} bytes used of {part.size}), sha256 {sha256_file(out)}")
+    return 0
+
+
 def _write_boot(image: Path, args: argparse.Namespace, require_backup: bool) -> int:
     part = load_scatter()["BOOTIMG"]
     blob = image.read_bytes()
@@ -314,6 +343,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--preloader", action="store_true", help="also read the preloader from eMMC boot1")
     s.set_defaults(fn=cmd_backup)
     s = sub.add_parser("split"); s.add_argument("dump"); s.add_argument("--out"); s.set_defaults(fn=cmd_split)
+    s = sub.add_parser("build-boot")
+    s.add_argument("--stock", default=str(ROOT / "input" / "boot.img"), help="stock BOOTIMG backup")
+    s.add_argument("--overlay", default=str(ROOT / "out" / "initramfs"), help="ramdisk overlay from the build")
+    s.add_argument("--out", default=str(ROOT / "out" / "boot-debian.img"))
+    s.set_defaults(fn=cmd_build_boot)
     for name, fn in (("flash-boot", cmd_flash_boot), ("restore-boot", cmd_restore_boot)):
         s = sub.add_parser(name)
         s.add_argument("image", nargs="?" if name == "restore-boot" else None)

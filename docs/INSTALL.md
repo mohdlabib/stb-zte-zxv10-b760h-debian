@@ -68,7 +68,13 @@ Catatan host build:
 - Kalau host belum bisa menjalankan binary ARM, build mendaftarkan handler binfmt `b760h-qemu-arm` sementara dan **menghapusnya** di akhir.
 - Butuh ±6 GB disk kosong dan 15–40 menit.
 
-Hasil di `out\`: `boot-debian.img`, `b760h-sdcard.img`, `credentials.txt`, `SHA256SUMS`, dan file lainnya.
+Hasil di `out\`: `b760h-sdcard.img`, `credentials.txt`, `initramfs\` (overlay ramdisk), `SHA256SUMS`.
+Kalau `input\boot.img` sudah ada saat build, `boot-debian.img` ikut dibuat. Kalau belum (misalnya build
+dijalankan sebelum backup), buat boot image di PC sesudah backup:
+
+```powershell
+python tools\b760h.py build-boot      # input\boot.img + out\initramfs -> out\boot-debian.img
+```
 
 ## 5. Tulis microSD
 
