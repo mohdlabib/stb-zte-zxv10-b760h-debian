@@ -3,7 +3,8 @@
 #
 # Node 22 LTS is the last line with official ARMv7 builds (24+ dropped armv7l). It runs on the
 # stock 3.4 kernel; it only needs libatomic1. PM2 starts at boot from /etc/init.d/pm2-root and
-# restores the list saved with "pm2 save". pm2-logrotate keeps ~/.pm2/logs small on the microSD.
+# restores the list saved with "pm2 save". logrotate (not the pm2-logrotate module, a resident
+# ~40 MB node process) keeps ~/.pm2/logs small on the microSD, checked hourly from cron.
 #
 # Usage: b760h-node install | uninstall | status
 set -eu
@@ -19,7 +20,7 @@ die() { log "ERROR: $*" >&2; exit 1; }
 
 do_install() {
 	[ "$(id -u)" = 0 ] || die "run as root"
-	DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libatomic1 xz-utils >/dev/null
+	DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libatomic1 xz-utils logrotate >/dev/null
 	if [ "$("$PREFIX/bin/node" -v 2>/dev/null)" != "$NODE_VERSION" ]; then
 		tmp=$(mktemp -d -p /var/tmp); trap 'rm -r -- "$tmp"' EXIT
 		log "downloading Node.js $NODE_VERSION"
@@ -33,13 +34,21 @@ do_install() {
 	for b in $LINKS; do [ -e "$PREFIX/bin/$b" ] && ln -sf "$PREFIX/bin/$b" "/usr/local/bin/$b"; done
 	update-rc.d pm2-root defaults >/dev/null
 	pm2 ping >/dev/null
-	if ! pm2 jlist | grep -q '"name":"pm2-logrotate"'; then
-		log "installing pm2-logrotate (5 MB per log, 5 kept, gzip)"
-		pm2 install pm2-logrotate >/dev/null
-		pm2 set pm2-logrotate:max_size 5M >/dev/null
-		pm2 set pm2-logrotate:retain 5 >/dev/null
-		pm2 set pm2-logrotate:compress true >/dev/null
-	fi
+	# older installs used the pm2-logrotate module; logrotate does the same without a resident process
+	pm2 jlist | grep -q '"name":"pm2-logrotate"' && pm2 uninstall pm2-logrotate >/dev/null
+	cat > /etc/logrotate.d/pm2 <<'EOF'
+# PM2 logs: checked hourly by /etc/cron.d/pm2-logrotate (written by b760h-node install)
+/root/.pm2/logs/*.log /root/.pm2/pm2.log {
+	size 5M
+	rotate 3
+	compress
+	delaycompress
+	missingok
+	notifempty
+	copytruncate
+}
+EOF
+	printf '7 * * * * root /usr/sbin/logrotate /etc/logrotate.d/pm2\n' > /etc/cron.d/pm2-logrotate
 	pm2 save >/dev/null
 	log "done: node $(node -v), npm $(npm -v), pm2 $(pm2 -v)"
 	log "start an app: pm2 start app.js --name myapp && pm2 save"
@@ -48,6 +57,7 @@ do_install() {
 do_uninstall() {
 	[ -x "$PREFIX/bin/pm2" ] && HOME=/root PM2_HOME=/root/.pm2 PATH="$PREFIX/bin:$PATH" pm2 kill >/dev/null 2>&1 || true
 	update-rc.d -f pm2-root remove >/dev/null 2>&1 || true
+	rm -f /etc/logrotate.d/pm2 /etc/cron.d/pm2-logrotate
 	for b in $LINKS; do [ -L "/usr/local/bin/$b" ] && rm -f "/usr/local/bin/$b"; done
 	[ -d "$PREFIX" ] && rm -r -- "$PREFIX"
 	log "removed Node.js and PM2 (apps and /root/.pm2 kept)"

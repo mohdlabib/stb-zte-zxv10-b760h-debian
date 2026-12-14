@@ -73,7 +73,7 @@ oleh supervisor kalau berhenti.
 ## Node.js dan PM2
 
 ```sh
-b760h-node install     # Node.js 22 LTS + npm + PM2 + pm2-logrotate, auto-start saat boot
+b760h-node install     # Node.js 22 LTS + npm + PM2 + rotasi log, auto-start saat boot
 b760h-node status      # versi + daftar app PM2
 ```
 
@@ -89,8 +89,11 @@ pm2 ls / pm2 logs myapp / pm2 monit
 
 - Auto-start lewat `/etc/init.d/pm2-root` (`pm2 resurrect`, output di `/var/log/pm2-root.log`).
   `pm2 startup` tidak dipakai, karena template sysvinit-nya butuh `chkconfig` (RHEL).
-- Log app di `/root/.pm2/logs`, dirotasi `pm2-logrotate` (5 MB per file, 5 arsip, gzip).
-- RAM: daemon PM2 ±40 MB, pm2-logrotate ±40 MB, ditambah RAM tiap app. Pakai
+- Log app di `/root/.pm2/logs`, dirotasi `logrotate` tiap jam (5 MB per file, 3 arsip, gzip).
+  Modul `pm2-logrotate` sengaja tidak dipakai: ia proses node ±40 MB yang jalan terus.
+- `pm2 delete NAMA && pm2 save` saat menghapus app. Tanpa `pm2 save`, app lama ikut dipulihkan saat
+  boot dan bisa crash-loop (CPU penuh) kalau foldernya sudah dihapus.
+- RAM: daemon PM2 ±50 MB, ditambah RAM tiap app. Pakai
   `--max-memory-restart 200M` supaya app yang bocor memori di-restart sebelum RAM habis.
 - Mode cluster (`-i`) boleh, tapi CPU hanya 4 core A7: `-i 2` biasanya cukup.
 - App yang dijalankan sebagai user non-root harus anggota grup `aid_inet` (lihat di bawah).
