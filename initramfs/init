@@ -93,14 +93,14 @@ find_sdcard_root() {
 	i=0
 	while [ "$i" -le "$SD_WAIT" ]; do
 		populate_dev
-		for part in /sys/block/"$SD_DISK"/"$SD_DISK"p*; do
-			[ -e "$part" ] || continue
-			name=${part##*/}
-			if $BB blkid "/dev/$name" 2>/dev/null | $BB grep -q "LABEL=\"$ROOT_LABEL\""; then
-				echo "$name"
+		# Debian's busybox-static has no blkid applet; findfs uses the same volume_id probe.
+		dev=$($BB findfs "LABEL=$ROOT_LABEL" 2>/dev/null)
+		case "${dev#/dev/}" in
+			"$SD_DISK"p*)
+				echo "${dev#/dev/}"
 				return 0
-			fi
-		done
+				;;
+		esac
 		# no card in the slot at all: stop waiting early after 3 s
 		if [ "$i" -ge 3 ] && [ ! -e "/sys/block/$SD_DISK" ]; then
 			return 1
