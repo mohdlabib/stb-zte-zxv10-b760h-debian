@@ -19,6 +19,7 @@ echo "$B760H_TIMEZONE" > /etc/timezone
 
 echo "[customize] network"
 sed -i "s|@FALLBACK_CIDR@|$B760H_FALLBACK_CIDR|" /etc/network/interfaces
+sed -i "s|@ROOT_LABEL@|$B760H_ROOT_LABEL|" /etc/fstab
 # Give up on DHCP after 30 s at boot; dhclient keeps retrying in the background.
 sed -i 's/^#\?timeout .*/timeout 30;/' /etc/dhcp/dhclient.conf
 grep -q '^timeout ' /etc/dhcp/dhclient.conf || echo 'timeout 30;' >> /etc/dhcp/dhclient.conf
@@ -58,6 +59,9 @@ echo "[customize] dropbear"
 # -R: create host keys on first start (every box gets its own keys).
 DROPBEAR_ARGS="-R"
 [ "$B760H_SSH_PASSWORD_AUTH" = "no" ] && DROPBEAR_ARGS="$DROPBEAR_ARGS -s"
+# With a key installed, root never needs a password over the network (the user account and sudo
+# still can): blocks password guessing on the most valuable account.
+[ -s /tmp/b760h/authorized_keys ] && DROPBEAR_ARGS="$DROPBEAR_ARGS -g"
 if [ -f /etc/default/dropbear ]; then
 	sed -i "s|^#\?DROPBEAR_EXTRA_ARGS=.*|DROPBEAR_EXTRA_ARGS=\"$DROPBEAR_ARGS\"|" /etc/default/dropbear
 	grep -q '^DROPBEAR_EXTRA_ARGS=' /etc/default/dropbear || echo "DROPBEAR_EXTRA_ARGS=\"$DROPBEAR_ARGS\"" >> /etc/default/dropbear

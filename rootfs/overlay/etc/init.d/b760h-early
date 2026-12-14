@@ -8,7 +8,7 @@
 # Default-Stop:
 # Short-Description: ZTE B760H hardware bring-up
 # Description:       Device hotplug (mdev), ZTE reboot-watchdog handshake, eth0 MAC
-#                    address, zram swap and front-panel LEDs.
+#                    address, zram swap, CPU/storage tuning and front-panel LEDs.
 ### END INIT INFO
 
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin
@@ -16,6 +16,8 @@ PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin
 
 ZRAM_SIZE_MB=384
 SET_MAC_FROM_CMDLINE=1
+CPU_GOVERNOR=hotplug
+IO_SCHEDULER=deadline
 USE_LEDS=1
 WIFI_AUTOSTART=0
 [ -r /etc/default/b760h ] && . /etc/default/b760h
@@ -45,13 +47,47 @@ disarm_watchdog() {
 
 set_mac() {
 	[ "$SET_MAC_FROM_CMDLINE" = 1 ] || return 0
+	saved=/etc/b760h/eth0.mac
 	mac=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^mac=//p' | head -n1)
 	case "$mac" in
-		[0-9A-Fa-f][0-9A-Fa-f]:*:*:*:*:[0-9A-Fa-f][0-9A-Fa-f]) ;;
-		*) return 0 ;;
+		# B760H LK passes mac=FF:FF:FF:FF:FF:FF, and the kernel then picks a random MAC on every
+		# boot, so DHCP moves the box. Any multicast/broadcast value is unusable: keep the
+		# first random MAC instead.
+		[0-9A-Fa-f][02468AaCcEe]:*:*:*:*:[0-9A-Fa-f][0-9A-Fa-f]) ;;
+		*)
+			[ -s "$saved" ] || { mkdir -p /etc/b760h && cat /sys/class/net/eth0/address > "$saved"; } 2>/dev/null
+			mac=$(cat "$saved" 2>/dev/null)
+			[ -n "$mac" ] || return 0
+			;;
 	esac
 	ip link set dev eth0 down 2>/dev/null
 	ip link set dev eth0 address "$mac" 2>/dev/null || log_warning_msg "cannot set eth0 MAC $mac"
+}
+
+tune() {
+	# hotplug (MediaTek's stock governor) idles at 598 MHz and reaches 1.5 GHz under load with
+	# the same throughput as "performance", which pins all cores at 1.5 GHz.
+	for g in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do
+		[ -w "$g" ] && echo "$CPU_GOVERNOR" > "$g" 2>/dev/null
+	done
+	# SD cards and eMMC have no seek time to optimise for: cfq only adds latency.
+	for q in /sys/block/mmcblk[0-9]/queue/scheduler; do
+		[ -w "$q" ] && echo "$IO_SCHEDULER" > "$q" 2>/dev/null
+	done
+	return 0
+}
+
+log_boot() {
+	# One line per boot, kept across reboots (syslog lives in RAM): an unexpected reboot shows
+	# up here with the reason the MediaTek bootloader recorded (boot_reason= on the cmdline).
+	reason=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^boot_reason=//p')
+	case "$reason" in
+		0) what="power-on or normal reboot" ;; 1) what="USB" ;; 2) what="RTC alarm" ;;
+		3|9|10) what="WATCHDOG reset" ;; 4|5) what="watchdog/tool bypass" ;;
+		6) what="2 s reboot" ;; 8) what="KERNEL PANIC" ;; *) what="unknown" ;;
+	esac
+	echo "$(date '+%F %T') boot_reason=${reason:-?} ($what)" >> /var/log/b760h-boot.log
+	tail -n 200 /var/log/b760h-boot.log > /var/log/b760h-boot.log.new && mv /var/log/b760h-boot.log.new /var/log/b760h-boot.log
 }
 
 setup_zram() {
@@ -70,6 +106,8 @@ case "$1" in
 		disarm_watchdog
 		set_mac
 		setup_zram
+		tune
+		log_boot
 		[ "$USE_LEDS" = 1 ] && b760h-led power green && b760h-led net red
 		[ "$WIFI_AUTOSTART" = 1 ] && (b760h-wifi up >/var/log/b760h-wifi.log 2>&1 &)
 		log_action_end_msg 0

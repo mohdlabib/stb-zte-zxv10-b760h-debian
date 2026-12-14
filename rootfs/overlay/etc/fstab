@@ -1,5 +1,7 @@
-# The root filesystem is found and mounted read-write by the boot ramdisk (/init),
-# so it is not listed here and is not checked at boot. If the card ever needs a check,
-# run "e2fsck -f" on it from another Linux machine.
+# The root filesystem is found and mounted read-write by the boot ramdisk (/init). It is listed
+# only so checkroot.sh remounts it with these options (noatime + 60 s journal commit spare the
+# SD card); pass 0: it is never checked at boot. If the card ever needs a check, run
+# "e2fsck -f" on it from another Linux machine.
+LABEL=@ROOT_LABEL@  /         ext4   noatime,commit=60             0 0
 proc    /proc     proc   defaults                      0 0
 tmpfs   /tmp      tmpfs  nosuid,nodev,size=128m         0 0

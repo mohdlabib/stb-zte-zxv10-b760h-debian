@@ -3,8 +3,16 @@
 # Compressed swap in RAM (MiB). 0 disables zram swap.
 ZRAM_SIZE_MB=384
 
-# Set the eth0 MAC address from the "mac=" value LK passes on the kernel command line.
+# Set the eth0 MAC address from the "mac=" value LK passes on the kernel command line, or, when
+# that value is unusable (FF:FF:FF:FF:FF:FF on the B760H), keep the first boot's MAC in
+# /etc/b760h/eth0.mac so DHCP gives the box the same address every boot.
 SET_MAC_FROM_CMDLINE=1
+
+# CPU frequency governor: hotplug (default, scales 598-1508 MHz), performance, powersave.
+CPU_GOVERNOR=hotplug
+
+# I/O scheduler for the SD card and eMMC (deadline, noop or cfq).
+IO_SCHEDULER=deadline
 
 # Drive the front-panel LEDs (power/network).
 USE_LEDS=1
