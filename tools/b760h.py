@@ -6,7 +6,7 @@ Works on Windows and Linux. Only the Python standard library is needed here; mtk
 installed into a private virtualenv (.tools/venv) by "setup".
 
     python tools/b760h.py setup                 install pinned mtkclient into .tools/venv
-    python tools/b760h.py doctor                check python, mtkclient, UsbDk (Windows)
+    python tools/b760h.py doctor                check python, mtkclient, WinUSB driver (Windows)
     python tools/b760h.py backup                full eMMC dump + per-partition split + checks
     python tools/b760h.py split  <emmc.bin>     split an existing dump using device/scatter.txt
     python tools/b760h.py build-boot            input/boot.img + out/initramfs -> out/boot-debian.img
@@ -43,7 +43,8 @@ MTKCLIENT_REF = "v2.1.4.1"
 MTKCLIENT_DIR = ROOT / ".tools" / "mtkclient"
 # CLI-only dependencies (the upstream requirements also pull PySide6 for the GUI, ~300 MB)
 MTKCLIENT_DEPS = ["pyusb", "pycryptodome", "pycryptodomex", "colorama", "pyserial"]
-USBDK_CONTROLLER = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "UsbDk Runtime Library" / "UsbDkController.exe"
+ZADIG_HINT = ("bind WinUSB to USB ID 0E8D 2000 with Zadig (https://zadig.akeo.ie): "
+              "Device > Create New Device, see docs/INSTALL.md")
 IS_WINDOWS = platform.system() == "Windows"
 
 # Partitions we refuse to write, ever: losing them bricks the box or its identity.
@@ -103,6 +104,9 @@ def mtk_executable() -> Path:
 
 def run_mtk(args: list[str], dry_run: bool = False) -> None:
     cmd = [str(venv_python()), str(mtk_executable()), *args]
+    if IS_WINDOWS and os.environ.get("B760H_USE_USBDK") != "1":
+        # native WinUSB (bound with Zadig): UsbDk hangs on the short-lived B760H preloader
+        cmd.insert(1, str(Path(__file__).with_name("mtk_winusb.py")))
     print("\n$ " + " ".join(cmd))
     print(">>> Now connect the B760H: USB A-to-A cable first (power adapter unplugged), then plug in power.")
     if dry_run:
@@ -174,6 +178,12 @@ def split_dump(dump: Path, outdir: Path, parts: dict[str, Partition]) -> None:
 
 
 # --------------------------------------------------------------------------- commands
+def winusb_bound() -> bool:
+    """True when a driver package matching the preloader (USB\\VID_0E8D&PID_2000) is in the store."""
+    out = subprocess.run(["pnputil", "/enum-drivers", "/class", "USBDevice"], capture_output=True, text=True)
+    return "VID_0E8D&PID_2000" in out.stdout.upper()
+
+
 def cmd_setup(args: argparse.Namespace) -> int:
     if not VENV.exists():
         print(f"creating virtualenv {VENV}")
@@ -186,9 +196,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
     subprocess.check_call([str(py), "-m", "pip", "install", *MTKCLIENT_DEPS])
     subprocess.check_call([str(py), str(mtk_executable()), "--help"], stdout=subprocess.DEVNULL)
     print(f"\nmtkclient installed: {mtk_executable()}")
-    if IS_WINDOWS and not USBDK_CONTROLLER.exists():
-        print("\nUsbDk driver NOT found. Install the 64-bit UsbDk .msi from "
-              "https://github.com/daynix/UsbDk/releases (needs administrator rights).")
+    if IS_WINDOWS and not winusb_bound():
+        print(f"\nWinUSB driver for the preloader NOT found: {ZADIG_HINT}")
     return 0
 
 
@@ -201,13 +210,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         print(f"mtkclient: MISSING - {exc}")
         ok = False
     if IS_WINDOWS:
-        if USBDK_CONTROLLER.exists():
-            print(f"UsbDk    : {USBDK_CONTROLLER}")
-            out = subprocess.run([str(USBDK_CONTROLLER), "-n"], capture_output=True, text=True)
-            mtk_dev = "0E8D" in out.stdout.upper()
-            print(f"USB      : {'MediaTek device present (0x0E8D)' if mtk_dev else 'no MediaTek device connected now'}")
+        if winusb_bound():
+            print("WinUSB   : driver package for 0E8D:2000 installed")
         else:
-            print("UsbDk    : MISSING - install from https://github.com/daynix/UsbDk/releases")
+            print(f"WinUSB   : MISSING - {ZADIG_HINT}")
             ok = False
     parts = load_scatter()
     print(f"scatter  : {len(parts)} partitions, BOOTIMG @ 0x{parts['BOOTIMG'].start:x} size 0x{parts['BOOTIMG'].size:x}")
@@ -233,9 +239,14 @@ def cmd_backup(args: argparse.Namespace) -> int:
     if free < 9 * 2**30:
         raise B760HError(f"need ~9 GiB free in {outdir} (dump + split), only {free / 2**30:.1f} GiB")
     print(f"Full eMMC backup into {outdir} (about 3.7 GiB; can take 10-30 minutes).")
-    run_mtk(["rf", str(dump)], args.dry_run)
+    # rf reads "internal flash" (IoT MT6261 only) through the preloader first; on MT8127 that
+    # leaves the preloader wedged and the DA upload fails with USBError(5)
+    run_mtk(["rf", str(dump), "--disable_internal_flash"], args.dry_run)
     if args.dry_run:
         return 0
+    # mtkclient exits 0 on some connection errors: check the result instead
+    if not dump.exists() or dump.stat().st_size < 1 << 30:
+        raise B760HError(f"mtkclient produced no full dump ({dump}); see its output above")
     print("\nsplitting dump per partition:")
     split_dump(dump, outdir / "partitions", parts)
     (outdir / "emmc_user.sha256").write_text(f"{sha256_file(dump)}  emmc_user.bin\n", encoding="utf-8")

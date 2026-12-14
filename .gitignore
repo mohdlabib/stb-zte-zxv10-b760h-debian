@@ -21,3 +21,7 @@ __pycache__/
 *.swp
 Thumbs.db
 .DS_Store
+# mtkclient runtime state (written to the working directory)
+.state
+hwparam.json
+internal_flash.bin
