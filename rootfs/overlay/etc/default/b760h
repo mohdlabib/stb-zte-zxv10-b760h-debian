@@ -11,6 +11,14 @@ SET_MAC_FROM_CMDLINE=1
 # CPU frequency governor: hotplug (default, scales 598-1508 MHz), performance, powersave.
 CPU_GOVERNOR=hotplug
 
+# Thermal guard (b760h-thermald): lower the CPU frequency step by step above THERMAL_HOT_C and
+# raise it again below THERMAL_COOL_C. Without Android no other throttling is active.
+THERMAL_GUARD=1
+THERMAL_HOT_C=85
+THERMAL_COOL_C=75
+THERMAL_INTERVAL=3
+THERMAL_STEP_S=15
+
 # I/O scheduler for the SD card and eMMC (deadline, noop or cfq).
 IO_SCHEDULER=deadline
 

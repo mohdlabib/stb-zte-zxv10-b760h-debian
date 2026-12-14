@@ -8,7 +8,7 @@
 # Default-Stop:
 # Short-Description: ZTE B760H hardware bring-up
 # Description:       Device hotplug (mdev), ZTE reboot-watchdog handshake, eth0 MAC
-#                    address, zram swap, CPU/storage tuning and front-panel LEDs.
+#                    address, zram swap, CPU/storage tuning, thermal guard and LEDs.
 ### END INIT INFO
 
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin
@@ -18,6 +18,7 @@ ZRAM_SIZE_MB=384
 SET_MAC_FROM_CMDLINE=1
 CPU_GOVERNOR=hotplug
 IO_SCHEDULER=deadline
+THERMAL_GUARD=1
 USE_LEDS=1
 WIFI_AUTOSTART=0
 [ -r /etc/default/b760h ] && . /etc/default/b760h
@@ -108,6 +109,9 @@ case "$1" in
 		setup_zram
 		tune
 		log_boot
+		# no thermal policy is loaded without Android: keep the CPU cool ourselves
+		[ "$THERMAL_GUARD" = 1 ] && start-stop-daemon --start --quiet --background --make-pidfile \
+			--pidfile /run/b760h-thermald.pid --exec /usr/local/sbin/b760h-thermald
 		[ "$USE_LEDS" = 1 ] && b760h-led power green && b760h-led net red
 		[ "$WIFI_AUTOSTART" = 1 ] && (b760h-wifi up >/var/log/b760h-wifi.log 2>&1 &)
 		log_action_end_msg 0

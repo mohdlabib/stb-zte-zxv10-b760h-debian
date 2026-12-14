@@ -1,0 +1,56 @@
+#!/bin/sh
+# CPU thermal guard for 24/7 use.
+#
+# Under Android, MediaTek's thermal_manager loads a throttling policy into the kernel. Without it
+# the mtktscpu thermal zone stays "disabled": nothing slows the CPU down, and four cores at
+# 1508 MHz reach ~80 C (and climb with room temperature) on a sustained full load.
+#
+# This loop keeps the CPU below HOT_C by lowering scaling_max_freq one step at a time, and raises
+# it again once the CPU has cooled below COOL_C. It never reboots or powers off the box.
+# Settings (THERMAL_HOT_C, THERMAL_COOL_C, THERMAL_INTERVAL) come from /etc/default/b760h.
+set -u
+
+THERMAL_HOT_C=85
+THERMAL_COOL_C=75
+THERMAL_INTERVAL=3
+THERMAL_STEP_S=15
+[ -r /etc/default/b760h ] && . /etc/default/b760h
+
+CPU=/sys/devices/system/cpu
+SENSOR=
+for z in /sys/class/thermal/thermal_zone*; do
+	[ "$(cat "$z/type" 2>/dev/null)" = mtktscpu ] && SENSOR=$z/temp
+done
+[ -n "$SENSOR" ] || { echo "b760h-thermald: no mtktscpu sensor" >&2; exit 1; }
+
+# available frequencies, highest first
+FREQS=$(tr ' ' '\n' < $CPU/cpu0/cpufreq/scaling_available_frequencies | grep . | sort -rn)
+level=1   # 1-based index into FREQS, 1 = no throttling
+read_temp() { read -r raw < "$SENSOR"; t=$((raw / 1000)); }  # builtin: no fork every poll
+read_temp
+
+set_level() {
+	f=$(echo "$FREQS" | sed -n "${1}p")
+	for c in $CPU/cpu[0-9]*/cpufreq/scaling_max_freq; do
+		[ -w "$c" ] && echo "$f" > "$c" 2>/dev/null
+	done
+	logger -t b760h-thermald "CPU ${t}C: max frequency $((f / 1000)) MHz"
+}
+
+trap 'level=1; t=-; set_level 1; exit 0' TERM INT
+set_level 1
+max=$(echo "$FREQS" | wc -l)
+wait=0
+while :; do
+	read_temp
+	# the die temperature reacts within seconds of a frequency change, the package more slowly:
+	# hold each step THERMAL_STEP_S seconds before the next one
+	if [ "$wait" -gt 0 ]; then
+		wait=$((wait - THERMAL_INTERVAL))
+	elif [ "$t" -ge "$THERMAL_HOT_C" ] && [ "$level" -lt "$max" ]; then
+		level=$((level + 1)); set_level "$level"; wait=$THERMAL_STEP_S
+	elif [ "$t" -lt "$THERMAL_COOL_C" ] && [ "$level" -gt 1 ]; then
+		level=$((level - 1)); set_level "$level"; wait=$THERMAL_STEP_S
+	fi
+	sleep "$THERMAL_INTERVAL"
+done
