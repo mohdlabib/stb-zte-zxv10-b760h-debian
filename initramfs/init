@@ -1,0 +1,201 @@
+#!/b760h/bin/busybox sh
+# shellcheck shell=dash
+#
+# B760H dual-boot init (runs as PID 1 from the boot partition ramdisk).
+#
+#   1. Look for a Debian root filesystem (microSD first, then eMMC usrdata).
+#   2. Found  -> disarm the ZTE kernel reboot watchdog, switch_root into Debian (/sbin/init).
+#   3. Absent -> restore the stock Android /init and exec it, so the box behaves exactly like stock.
+#
+# Any unexpected error falls back to Android: a broken Debian card can never brick the box.
+# Configuration: /b760h/boot.conf (baked into the image) - see initramfs/boot.conf.
+
+BB=/b760h/bin/busybox
+export PATH=/b760h/bin
+CONF=/b760h/boot.conf
+NEWROOT=/newroot
+
+# ---------------------------------------------------------------- defaults (overridden by boot.conf)
+BOOT_ORDER="sdcard usrdata"
+ROOT_LABEL="B760H_ROOT"
+SD_DISK="mmcblk1"
+USRDATA_PART="mmcblk0p7"
+SD_WAIT=10
+ROOT_FSTYPE="ext4"
+ROOT_OPTIONS="rw,noatime"
+SERIAL_DEBUG=1
+RESCUE_SHELL=0
+INIT_PATH="/sbin/init"
+
+log() {
+	# /dev/kmsg puts the message into dmesg; /dev/console reaches ttyMT0 once mtprintk is enabled.
+	echo "<6>b760h-init: $*" > /dev/kmsg 2>/dev/null
+	echo "b760h-init: $*" > /dev/console 2>/dev/null
+}
+
+boot_android() {
+	log "booting stock Android ($1)"
+	cd /
+	$BB umount -l "$NEWROOT" 2>/dev/null
+	$BB umount /sys 2>/dev/null
+	$BB umount /proc 2>/dev/null
+	$BB umount /dev 2>/dev/null
+	# Android's ueventd/watchdogd are symlinks to /init, so the stock binary must live at /init again.
+	if [ -f /init.stock ]; then
+		$BB mv -f /init.stock /init
+	fi
+	exec /init
+	# exec only returns if /init is missing or not executable: nothing else can be done.
+	log "FATAL: cannot exec stock /init"
+	exec $BB sh
+}
+
+rescue_shell() {
+	log "rescue shell on ttyMT0 (exit to continue: $1)"
+	$BB sh -i < /dev/ttyMT0 > /dev/ttyMT0 2>&1
+}
+
+# Populate /dev from sysfs (the stock kernel has no devtmpfs, and mdev may be missing).
+populate_dev() {
+	for uevent in /sys/dev/char/*/uevent /sys/dev/block/*/uevent; do
+		[ -f "$uevent" ] || continue
+		MAJOR=""; MINOR=""; DEVNAME=""
+		# parse KEY=VALUE lines without evaluating them
+		while IFS='=' read -r key value; do
+			case "$key" in
+				MAJOR) MAJOR=$value ;;
+				MINOR) MINOR=$value ;;
+				DEVNAME) DEVNAME=$value ;;
+			esac
+		done < "$uevent"
+		[ -n "$DEVNAME" ] && [ -n "$MAJOR" ] && [ -n "$MINOR" ] || continue
+		case "$DEVNAME" in *..*) continue ;; esac
+		[ -e "/dev/$DEVNAME" ] && continue
+		case "$uevent" in
+			/sys/dev/block/*) type=b ;;
+			*) type=c ;;
+		esac
+		$BB mkdir -p "/dev/$($BB dirname "$DEVNAME")"
+		$BB mknod -m 0600 "/dev/$DEVNAME" "$type" "$MAJOR" "$MINOR" 2>/dev/null
+	done
+	for n in null zero random urandom tty console kmsg ptmx; do
+		[ -e "/dev/$n" ] && $BB chmod 0666 "/dev/$n"
+	done
+	$BB chmod 0600 /dev/console /dev/kmsg 2>/dev/null
+	$BB ln -sf /proc/self/fd /dev/fd
+	$BB ln -sf /proc/self/fd/0 /dev/stdin
+	$BB ln -sf /proc/self/fd/1 /dev/stdout
+	$BB ln -sf /proc/self/fd/2 /dev/stderr
+}
+
+# Prints the partition (e.g. mmcblk1p1) whose ext label is $ROOT_LABEL, waiting up to SD_WAIT s.
+find_sdcard_root() {
+	i=0
+	while [ "$i" -le "$SD_WAIT" ]; do
+		populate_dev
+		for part in /sys/block/"$SD_DISK"/"$SD_DISK"p*; do
+			[ -e "$part" ] || continue
+			name=${part##*/}
+			if $BB blkid "/dev/$name" 2>/dev/null | $BB grep -q "LABEL=\"$ROOT_LABEL\""; then
+				echo "$name"
+				return 0
+			fi
+		done
+		# no card in the slot at all: stop waiting early after 3 s
+		if [ "$i" -ge 3 ] && [ ! -e "/sys/block/$SD_DISK" ]; then
+			return 1
+		fi
+		$BB sleep 1
+		i=$((i + 1))
+	done
+	return 1
+}
+
+try_mount_root() {
+	dev="/dev/$1"
+	[ -b "$dev" ] || return 1
+	$BB mkdir -p "$NEWROOT"
+	if ! $BB mount -t "$ROOT_FSTYPE" -o "$ROOT_OPTIONS" "$dev" "$NEWROOT" 2>/dev/null; then
+		log "cannot mount $dev"
+		return 1
+	fi
+	# Only accept filesystems built by this project (protects Android's own /data).
+	if [ ! -f "$NEWROOT/etc/b760h-release" ] || [ ! -x "$NEWROOT$INIT_PATH" ]; then
+		log "$dev is not a B760H Debian root"
+		$BB umount "$NEWROOT"
+		return 1
+	fi
+	# One-shot request from Debian ("b760h-reboot android"): boot Android this time only.
+	if [ -f "$NEWROOT/etc/b760h/boot-android-once" ]; then
+		$BB rm -f "$NEWROOT/etc/b760h/boot-android-once"
+		$BB sync
+		$BB umount "$NEWROOT"
+		boot_android "one-shot request from $dev"
+	fi
+	log "root filesystem: $dev"
+	return 0
+}
+
+# ---------------------------------------------------------------- main
+$BB mount -t proc proc /proc || boot_android "mount /proc failed"
+$BB mount -t sysfs sysfs /sys || boot_android "mount /sys failed"
+$BB mount -t tmpfs -o mode=0755,size=4m tmpfs /dev || boot_android "mount /dev failed"
+$BB mknod -m 0600 /dev/console c 5 1
+$BB mknod -m 0666 /dev/null c 1 3
+$BB mknod -m 0600 /dev/kmsg c 1 11
+$BB --install -s /b760h/bin 2>/dev/null
+
+# shellcheck disable=SC1090
+[ -f "$CONF" ] && . "$CONF"
+
+if [ "$SERIAL_DEBUG" = 1 ] && [ -w /proc/mtprintk ]; then
+	echo 1 > /proc/mtprintk   # re-enable MTK printk on the UART (disabled by printk.disable_uart=1)
+fi
+log "B760H dual-boot init, order: $BOOT_ORDER"
+populate_dev
+
+[ "$RESCUE_SHELL" = 1 ] && rescue_shell "before root search"
+
+ROOTDEV=""
+for target in $BOOT_ORDER; do
+	case "$target" in
+		sdcard)
+			part=$(find_sdcard_root) && try_mount_root "$part" && ROOTDEV=$part
+			;;
+		usrdata)
+			try_mount_root "$USRDATA_PART" && ROOTDEV=$USRDATA_PART
+			;;
+		android)
+			boot_android "BOOT_ORDER requests android"
+			;;
+		*)
+			log "unknown BOOT_ORDER entry '$target'"
+			;;
+	esac
+	[ -n "$ROOTDEV" ] && break
+done
+
+[ -n "$ROOTDEV" ] || boot_android "no Debian root found"
+
+# Disarm the ZTE reboot watchdog before leaving the initramfs (Android normally does this).
+if /b760h/bin/ztebw -t 2000; then
+	log "ZTE monitor watchdog disarmed"
+else
+	log "WARNING: ztebw handshake returned $? (Debian will retry at boot)"
+fi
+
+# Hand over the populated /dev; Debian mounts /proc, /sys and /run itself.
+$BB mkdir -p "$NEWROOT/dev"
+$BB mount --move /dev "$NEWROOT/dev" || boot_android "cannot move /dev"
+echo "$ROOTDEV" > "$NEWROOT/dev/.b760h-rootdev"
+$BB umount /sys
+$BB umount /proc
+
+log "switching to Debian on /dev/$ROOTDEV"
+exec $BB switch_root "$NEWROOT" "$INIT_PATH"
+
+# switch_root failed: try to get back to a working system.
+$BB mount -t proc proc /proc
+$BB mount -t sysfs sysfs /sys
+$BB mount --move "$NEWROOT/dev" /dev 2>/dev/null
+boot_android "switch_root failed"

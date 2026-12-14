@@ -1,0 +1,14 @@
+# Ramdisk overlay manifest, applied on top of the stock Android ramdisk by tools/mtkimg.py mkramdisk.
+# Paths on the left are inside the ramdisk; sources are relative to the overlay directory
+# assembled by the build (initramfs/ + build products).
+
+rename /init /init.stock
+file   /init                 0750 init
+dir    /b760h                0755
+dir    /b760h/bin            0755
+file   /b760h/bin/busybox    0755 bin/busybox
+file   /b760h/bin/ztebw      0755 bin/ztebw
+file   /b760h/boot.conf      0644 boot.conf
+dir    /newroot              0755
+nod    /dev/console          0600 c 5 1
+nod    /dev/null             0666 c 1 3
