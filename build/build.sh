@@ -255,8 +255,12 @@ write_info() {
 		[ -z "$STOCK_BOOT" ] || echo "stock_boot_sha256=$(sha256sum "$STOCK_BOOT" | cut -d' ' -f1)"
 		echo "rootfs_used=$(du -sh --apparent-size "$ROOTFS" | cut -f1)"
 	} > "$OUT/build-info.txt"
-	(cd "$OUT" && sha256sum $(ls boot-debian.img boot-stock.img 2>/dev/null) b760h-sdcard.img rootfs.ext4 \
-		initramfs/init initramfs/boot.conf initramfs/bin/busybox initramfs/bin/ztebw > SHA256SUMS)
+	local files=(b760h-sdcard.img rootfs.ext4 initramfs/init initramfs/boot.conf initramfs/bin/busybox initramfs/bin/ztebw)
+	local f
+	for f in boot-debian.img boot-stock.img; do
+		if [ -f "$OUT/$f" ]; then files+=("$f"); fi
+	done
+	(cd "$OUT" && sha256sum "${files[@]}" > SHA256SUMS)
 }
 
 main() {
