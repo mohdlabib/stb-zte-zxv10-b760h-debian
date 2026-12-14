@@ -81,9 +81,9 @@ if ($Verify) {
         $sha2 = [System.Security.Cryptography.SHA256]::Create()
         $left = $imageSize
         while ($left -gt 0) {
-            $want = [int][math]::Min($chunk, [math]::Ceiling($left / 512) * 512)
+            $want = [int][math]::Min([long]$chunk, [long]([math]::Ceiling($left / 512) * 512))
             $got = $rd.Read($buffer, 0, $want)
-            $use = [int][math]::Min($got, $left)
+            $use = [int][math]::Min([long]$got, [long]$left)  # [long]: images > 2 GiB overflow Min(int,int)
             [void]$sha2.TransformBlock($buffer, 0, $use, $null, 0)
             $left -= $use
             if ($got -le 0) { throw "short read while verifying" }
