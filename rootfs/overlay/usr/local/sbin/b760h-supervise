@@ -1,6 +1,8 @@
 #!/bin/sh
-# Keep a daemon running: restart it 5 s after it exits, log to /var/log/NAME.log (last 500 lines).
+# Keep a daemon running: restart it 5 s after it exits, log to /var/log/NAME.log.
 # sysvinit has no Restart=, so every long-running service of this image runs under this loop.
+# The log lives on the microSD: a watcher cuts it back to its last 2000 lines whenever it passes
+# SUPERVISE_LOG_MAX bytes (default 1 MiB), checked every minute, so chatty daemons cannot fill it.
 #
 # Usage: b760h-supervise NAME ENVFILE COMMAND [ARGS...]   (ENVFILE: /dev/null for none)
 name=$1 env=$2
@@ -9,9 +11,22 @@ set -a
 . "$env"
 set +a
 log=/var/log/$name.log
+max=${SUPERVISE_LOG_MAX:-1048576}
+
+trim() {
+	[ "$(stat -c %s "$log" 2>/dev/null || echo 0)" -gt "$max" ] || return 0
+	# the daemon writes with O_APPEND, so rewriting the file in place is safe
+	tail -n 2000 "$log" > "$log.new" && cat "$log.new" > "$log"
+	rm -f "$log.new"
+}
+
+# log watcher; ends by itself within a minute once this supervisor is gone
+sup=$$
+(while sleep 60; kill -0 "$sup" 2>/dev/null; do trim; done) &
+
 while :; do
 	"$@" >>"$log" 2>&1
 	echo "$(date '+%F %T') $name exited ($?), restarting in 5 s" >>"$log"
-	tail -n 500 "$log" > "$log.new" && cat "$log.new" > "$log" && rm -f "$log.new"
+	trim
 	sleep 5
 done

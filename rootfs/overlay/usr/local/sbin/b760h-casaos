@@ -39,6 +39,8 @@ log() { echo "b760h-casaos: $*"; }
 die() { log "ERROR: $*" >&2; exit 1; }
 
 SHIM=/usr/local/bin/systemctl
+# GIN_MODE=release drops the per-start debug banners of the Go services
+ENVFILE=/etc/default/casaos
 SAMBA_SHIM=/usr/local/lib/b760h-noreuseport.so
 SAMBA_SHIM_SRC=/usr/local/share/b760h/noreuseport.c
 
@@ -94,7 +96,7 @@ args_of() {
 	case "$1" in
 		gateway) echo "" ;;
 		casaos) echo "-c /etc/casaos/casaos.conf" ;;
-		rclone) echo "rcd --rc-addr unix:///var/run/rclone/rclone.sock --rc-no-auth" ;;
+		rclone) echo "rcd --rc-addr unix:///var/run/rclone/rclone.sock --rc-no-auth --rc-allow-origin http://localhost" ;;
 		*) echo "-c /etc/casaos/$1.conf" ;;
 	esac
 }
@@ -107,7 +109,7 @@ write_initscript() { # service previous-service
 ### BEGIN INIT INFO
 # Provides:          $name
 # Required-Start:    \$network \$remote_fs \$time $after
-# Required-Stop:     \$network \$remote_fs
+# Required-Stop:     \$network \$remote_fs $after
 # Default-Start:     2 3 4 5
 # Default-Stop:      0 1 6
 # Short-Description: CasaOS $1
@@ -123,7 +125,7 @@ case "\$1" in
 $( [ "$1" = rclone ] && printf '\t\trm -f /var/run/rclone/rclone.sock\n' )
 		log_daemon_msg "Starting CasaOS $1" "$name"
 		start-stop-daemon --start --background --make-pidfile --pidfile \$PIDFILE \\
-			--exec /usr/local/sbin/b760h-supervise -- $name /dev/null $(bin_of "$1") $(args_of "$1")
+			--exec /usr/local/sbin/b760h-supervise -- $name $ENVFILE $(bin_of "$1") $(args_of "$1")
 		log_end_msg \$?
 		;;
 	stop)
@@ -169,7 +171,7 @@ do_install() {
 	sysroot=$tmp/build/sysroot
 	[ -d "$sysroot" ] || die "unexpected package layout"
 
-	for s in $SERVICES app-management; do
+	for s in app-management $(echo $SERVICES | tr " " "\n" | tac); do
 		[ -x "/etc/init.d/$(svc_name "$s")" ] && "/etc/init.d/$(svc_name "$s")" stop >/dev/null 2>&1 || true
 	done
 	# systemd units are useless here; everything else goes to / like the official installer does
@@ -184,6 +186,7 @@ do_install() {
 	sed -i "s/^port=.*/port=$CASAOS_PORT/" /etc/casaos/gateway.ini
 	chmod +x /etc/casaos/start.d/*.sh 2>/dev/null || true
 
+	[ -f "$ENVFILE" ] || echo "GIN_MODE=release" > "$ENVFILE"
 	write_shim
 	samba_shim
 	prev=
@@ -204,7 +207,7 @@ do_install() {
 }
 
 do_uninstall() {
-	for s in $SERVICES app-management; do
+	for s in app-management $(echo $SERVICES | tr " " "\n" | tac); do
 		n=$(svc_name "$s")
 		[ -x "/etc/init.d/$n" ] && "/etc/init.d/$n" stop >/dev/null 2>&1
 		update-rc.d -f "$n" remove >/dev/null 2>&1 || true
