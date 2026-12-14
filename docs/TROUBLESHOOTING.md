@@ -36,7 +36,7 @@ jadi laporkan output `dmesg`.
 ## Tidak bisa SSH
 
 - Kabel langsung ke laptop: set IP laptop `192.168.2.1/24` (tanpa gateway), lalu `ping 192.168.2.2`.
-- Di router: hostname `b760h`. LK memberi `mac=FF:FF:FF:FF:FF:FF`, jadi MAC boot pertama disimpan di
+- Di router: hostname `gum-miniserv` (atau `B760H_HOSTNAME`). LK memberi `mac=FF:FF:FF:FF:FF:FF`, jadi MAC boot pertama disimpan di
   `/etc/b760h/eth0.mac` dan dipakai di setiap boot (IP DHCP tetap). Hapus file itu untuk MAC baru.
 - Login password root lewat SSH dimatikan bila build memasang SSH key (`dropbear -g`). Pakai key,
   atau login sebagai user biasa lalu `su`.

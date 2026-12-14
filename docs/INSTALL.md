@@ -1,4 +1,4 @@
-# Instalasi langkah demi langkah
+# Instalasi Gum MiniServ langkah demi langkah
 
 Target: Debian di microSD, Android stok tetap utuh. Waktu total ±1 jam (sebagian besar menunggu backup dan build).
 
@@ -113,7 +113,7 @@ Urutan sambung sama seperti saat backup. Ketik `FLASH` saat diminta. `--verify` 
 1. Masukkan microSD ke STB dan colok kabel LAN.
 2. Nyalakan box. Boot pertama melakukan **reboot sekali** otomatis untuk memperbesar partisi ke seluruh kartu.
 3. Cari IP-nya:
-   - Router: lihat daftar DHCP (hostname `b760h`).
+   - Router: lihat daftar DHCP (hostname `gum-miniserv`, atau `B760H_HOSTNAME` di config Anda).
    - Kabel langsung ke laptop: set IP laptop `192.168.2.1/24`, lalu `ssh root@192.168.2.2`.
 4. Login dengan SSH key Anda, atau password root dari `out\credentials.txt`. Langsung jalankan `passwd`.
 

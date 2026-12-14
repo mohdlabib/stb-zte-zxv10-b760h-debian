@@ -1,4 +1,4 @@
-# Panduan pemakaian: Debian di ZTE B760H
+# Panduan pemakaian Gum MiniServ
 
 Panduan ini untuk box yang **sudah terpasang** (lihat [INSTALL.md](INSTALL.md) untuk instalasi).
 Isinya: status kesiapan, cara akses, monitoring, pemeliharaan, apa yang bisa dan tidak bisa
@@ -37,6 +37,7 @@ Spesifikasi terukur di box ini:
 
 ```sh
 ssh root@<ip-box>          # dari laptop yang SSH key-nya dipasang saat build
+ssh root@gum-miniserv      # bila router Anda me-resolve hostname DHCP
 ssh root@192.168.2.2       # kabel LAN langsung ke laptop (laptop: 192.168.2.1/24)
 ```
 
@@ -77,7 +78,7 @@ oleh supervisor kalau berhenti.
 | `hang_detect` MTK | Nonaktif tanpa Android (`hang_detect disabled` di dmesg) |
 | Kernel panic | `kernel.panic = 10`: reboot otomatis setelah 10 detik, daripada hang tanpa layar |
 | Kehabisan RAM | zram swap 384 MiB + `vm.swappiness = 100` |
-| Overheat | Governor `hotplug` (idle 598 MHz). Suhu dipantau di dashboard |
+| Overheat | `b760h-thermald` menurunkan frekuensi CPU bertahap di atas 85 °C (lihat di bawah). Governor `hotplug` (idle 598 MHz) |
 | Daemon monitoring crash | Supervisor me-restart dalam 5 detik |
 
 Setiap boot dicatat di **`/var/log/b760h-boot.log`** beserta alasan dari bootloader MediaTek
@@ -89,6 +90,27 @@ Setiap boot dicatat di **`/var/log/b760h-boot.log`** beserta alasan dari bootloa
 
 `WATCHDOG reset` atau `KERNEL PANIC` di log ini berarti ada masalah; lihat juga `last -x reboot`.
 
+## Suhu dan pemakaian 24 jam
+
+Tanpa Android, kernel **tidak memuat kebijakan throttling** MediaTek (`thermal_manager` milik
+Android yang biasanya melakukannya), jadi zona thermal `mtktscpu` tetap `disabled`. Hasil ukur di
+box ini (suhu ruang biasa, box terbuka):
+
+| Kondisi | Suhu CPU |
+| --- | --- |
+| Idle | ±47 °C |
+| Beban penuh 4 core, 10 menit, 1508 MHz | naik ke ±80 °C dan masih naik pelan |
+| Batas reset hardware (trip MediaTek) | 117 °C |
+
+Untuk itu `b760h-thermald` (jalan otomatis saat boot) menjaga suhu: di atas `THERMAL_HOT_C` (85 °C)
+frekuensi maksimum turun satu tingkat (1508 → 1196 → 1040 → 747 → 598 MHz) setiap 15 detik selama
+masih panas, dan naik lagi satu tingkat di bawah `THERMAL_COOL_C` (75 °C). Daemon ini tidak pernah
+me-reboot atau mematikan box. Setiap perubahan tercatat: `logread | grep thermald`.
+
+80 °C pada beban penuh masih dalam batas aman chip, dan beban server biasa jauh di bawah itu. Agar
+awet dipakai 24 jam: letakkan box di tempat berventilasi (jangan ditumpuk / ditutup), dan pakai
+adaptor 12 V asli. Suhu dan riwayatnya terlihat di dashboard monitoring.
+
 ## Optimasi yang aktif
 
 Semua bisa diatur di `/etc/default/b760h` (berlaku setelah reboot):
@@ -99,6 +121,8 @@ Semua bisa diatur di `/etc/default/b760h` (berlaku setelah reboot):
 | `IO_SCHEDULER` | `deadline` | microSD/eMMC tidak butuh optimasi seek ala `cfq` |
 | `ZRAM_SIZE_MB` | `384` | Swap terkompresi di RAM, tanpa menulis ke SD |
 | `SET_MAC_FROM_CMDLINE` | `1` | MAC tetap antar boot |
+| `THERMAL_GUARD` | `1` | Jalankan `b760h-thermald` |
+| `THERMAL_HOT_C` / `THERMAL_COOL_C` | `85` / `75` | Batas turun / naik frekuensi |
 
 Lainnya: root di-mount `noatime,commit=60` (lewat `/etc/fstab`) untuk mengurangi tulis ke SD, syslog
 di ring buffer RAM (`logread`), `/tmp` di tmpfs 128 MiB, dokumentasi paket tidak dipasang.

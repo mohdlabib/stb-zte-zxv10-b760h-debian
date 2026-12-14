@@ -1,4 +1,6 @@
-# Debian untuk STB ZTE ZXV10 B760H (IndiHome)
+# Gum MiniServ
+
+**Server mini hemat daya dari STB bekas IndiHome**: Debian untuk STB ZTE ZXV10 B760H.
 
 Menjalankan **Debian 12 (bookworm, armhf)** secara native di set-top box ZTE ZXV10 B760H
 (MediaTek MT8127/MT8685, RAM 1 GB, eMMC 4 GB), memakai kernel stok ZTE 3.4.67.
