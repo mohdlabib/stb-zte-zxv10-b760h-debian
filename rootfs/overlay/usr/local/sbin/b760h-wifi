@@ -1,16 +1,27 @@
 #!/bin/sh
-# EXPERIMENTAL: bring up the MediaTek combo Wi-Fi (MT6627 family, driven by the built-in WMT
-# kernel driver) without Android.
+# Bring up the built-in MediaTek Wi-Fi (MT8127 CONSYS, driven by the WMT kernel driver) without
+# Android. Creates wlan0; association and DHCP are done by b760h-net (wpa_supplicant + udhcpc).
 #
-# The kernel driver needs a firmware patch download done by the vendor user-space helpers
-# (wmt_loader, 6620_launcher). They are Android (bionic) binaries, so we run them from the stock
-# system partition mounted read-only at /system. Once WMT is up, "echo 1 > /dev/wmtWifi" creates
-# wlan0, which Debian's wpa_supplicant (nl80211) can drive.
+# The radio receives 2.4 GHz and the 5.8 GHz band (channels 149-165); the kernel keeps 5 GHz
+# channels disabled until a regulatory country is set, so "up" runs "iw reg set $COUNTRY".
+#
+# Bring-up, mirroring the stock Android init.project.rc:
+#   1. Bind-mount the stock system partition at /system (bionic linker, vendor helpers, firmware).
+#   2. Give the bionic helpers an empty property area (/dev/__properties__), or they segfault.
+#   3. wmt_loader: detects the SoC chip id and initialises the WMT/WLAN kernel drivers.
+#   4. mknod the WMT char devices (the drivers register no sysfs class, so mdev cannot).
+#   5. 6620_launcher -p /system/etc/firmware/ (no -m: the SoC talks over BTIF, not SDIO).
+#   6. Firmware (/etc/firmware/WIFI_RAM_CODE_8127) and the calibration/MAC NVRAM file
+#      (/data/nvram/APCFG/APRDEB/WIFI) at the paths the driver hard-codes.
+#   7. "echo 1 > /dev/wmtWifi" powers the radio on and registers wlan0.
 #
 # Usage: b760h-wifi up|down|status
-#        Then: wpa_passphrase SSID PASSWORD > /etc/wpa_supplicant/wpa_supplicant-wlan0.conf
-#              and add "auto wlan0 / iface wlan0 inet dhcp / wpa-conf ..." to /etc/network/interfaces
 set -u
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+COUNTRY=${COUNTRY:-ID}
+[ -r /etc/default/b760h-net ] && . /etc/default/b760h-net
+NVRAM=/data/nvram/APCFG/APRDEB
 
 log() { echo "b760h-wifi: $*"; }
 
@@ -23,31 +34,57 @@ system_mount() {
 	[ -x /system/bin/linker ] || { log "no bionic linker in /system"; return 1; }
 }
 
+# Empty Android 4.4 property area: prop_area header (bytes_used, serial, magic "PROP", version)
+# followed by the zeroed root trie node; 128 KiB like PA_SIZE. Lives on tmpfs /dev.
+property_area() {
+	[ -s /dev/__properties__ ] && return 0
+	# little-endian: bytes_used=24, serial=0, magic 0x504F5250, version 0xFC6ED0AB
+	printf '\030\000\000\000\000\000\000\000PROP\253\320\156\374' > /dev/__properties__ &&
+		truncate -s 131072 /dev/__properties__ || return 1
+	chmod 0444 /dev/__properties__
+}
+
+chrdev() { # name major: create /dev/name once the driver registered its major
+	[ -e "/dev/$1" ] && return 0
+	grep -q "^ *$2 " /proc/devices && mknod "/dev/$1" c "$2" 0
+}
+
 up() {
 	if [ -d /sys/class/net/wlan0 ]; then
 		log "wlan0 already present"
+		iw reg set "$COUNTRY" 2>/dev/null
 		return 0
 	fi
 	system_mount || return 1
-	mdev -s 2>/dev/null
-	if ! pidof 6620_launcher >/dev/null 2>&1; then
-		[ -x /system/bin/wmt_loader ] && { log "running wmt_loader"; /system/bin/wmt_loader || true; sleep 1; mdev -s 2>/dev/null; }
-		if [ -x /system/bin/6620_launcher ]; then
-			log "starting 6620_launcher"
-			/system/bin/6620_launcher -m 4 -p /system/etc/firmware/ >/var/log/6620_launcher.log 2>&1 &
-		else
-			log "6620_launcher not found in /system/bin"
-			return 1
-		fi
+	property_area || { log "cannot create /dev/__properties__"; return 1; }
+
+	if ! grep -q mtk_wmt_WIFI_chrdev /proc/devices; then
+		log "running wmt_loader"
+		/system/bin/wmt_loader >/dev/null 2>&1 || { log "wmt_loader failed"; return 1; }
 	fi
+	chrdev stpwmt 190; chrdev wmtWifi 153; chrdev stpgps 191; chrdev stpbt 192
+
+	[ -e /etc/firmware ] || ln -s /system/etc/firmware /etc/firmware
+	if [ ! -s "$NVRAM/WIFI" ] && [ -s /mnt/android/data/nvram/APCFG/APRDEB/WIFI ]; then
+		mkdir -p "$NVRAM"
+		cp /mnt/android/data/nvram/APCFG/APRDEB/WIFI /mnt/android/data/nvram/APCFG/APRDEB/WIFI_CUSTOM "$NVRAM/" 2>/dev/null
+	fi
+
+	if ! pidof 6620_launcher >/dev/null 2>&1; then
+		log "starting 6620_launcher"
+		setsid /system/bin/6620_launcher -p /system/etc/firmware/ </dev/null >/var/log/6620_launcher.log 2>&1 &
+		sleep 3
+	fi
+
 	i=0
-	while [ ! -d /sys/class/net/wlan0 ] && [ $i -lt 30 ]; do
-		[ -e /dev/wmtWifi ] && echo 1 > /dev/wmtWifi 2>/dev/null
+	while [ ! -d /sys/class/net/wlan0 ] && [ $i -lt 20 ]; do
+		echo 1 > /dev/wmtWifi 2>/dev/null
 		sleep 1
 		i=$((i + 1))
 	done
 	if [ -d /sys/class/net/wlan0 ]; then
-		log "wlan0 is up"
+		iw reg set "$COUNTRY" 2>/dev/null
+		log "wlan0 is up (country $COUNTRY)"
 		return 0
 	fi
 	log "wlan0 did not appear (see /var/log/6620_launcher.log and dmesg | grep -i wmt)"
@@ -57,7 +94,7 @@ up() {
 down() {
 	ip link set wlan0 down 2>/dev/null
 	[ -e /dev/wmtWifi ] && echo 0 > /dev/wmtWifi 2>/dev/null
-	log "wlan0 down"
+	log "radio off"
 }
 
 case "${1:-status}" in
