@@ -1,0 +1,200 @@
+#!/bin/sh
+# LAN + Wi-Fi with automatic failover for the B760H.
+#
+# eth0 (ifupdown + dhclient) stays the primary uplink. Wi-Fi (b760h-wifi + wpa_supplicant +
+# busybox udhcpc) runs alongside it as a standby route with a higher metric. Both normally sit
+# on the same LAN, so:
+#   - wlan0 traffic is source-routed (ip rule from <wlan0 ip> -> table 102), and arp_ignore /
+#     arp_announce stop each NIC from answering ARP for the other one's address;
+#   - Linux 3.4 keeps routes on a NIC that lost carrier, so when the cable is pulled this daemon
+#     removes eth0's routes (the Wi-Fi default route takes over) and restores them on re-plug.
+# The active uplink is written to /run/b760h-net/mode (lan | wifi | offline) and, when avahi is
+# installed, published over mDNS as $MDNS_NAME.local.
+#
+# Usage: b760h-net run                        daemon loop (started by /etc/init.d/b760h-net)
+#        b760h-net status                     uplink, addresses, Wi-Fi link
+#        b760h-net wifi-add SSID [PRIORITY]   add a network; the passphrase is read from stdin
+#                                             and only its hash (wpa_passphrase) is stored
+# Also the udhcpc event script for wlan0 (called with deconfig|bound|renew|leasefail|nak).
+# Settings: /etc/default/b760h-net
+set -u
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+WIFI=yes
+LAN_IF=eth0
+WIFI_IF=wlan0
+WIFI_METRIC=600
+COUNTRY=ID
+INTERVAL=3
+MDNS_NAME=kostserv
+WPA_CONF=/etc/wpa_supplicant/wpa_supplicant-wlan0.conf
+[ -r /etc/default/b760h-net ] && . /etc/default/b760h-net
+
+RUN=/run/b760h-net
+TABLE=102
+PREF=1002
+
+log() { logger -t b760h-net -- "$*" 2>/dev/null; echo "b760h-net: $*"; }
+
+# ---- udhcpc event script (env: interface ip mask router dns) ----------------------------------
+dhcp_event() {
+	mkdir -p "$RUN"
+	case "$1" in
+	deconfig|leasefail|nak)
+		ip rule del pref $PREF 2>/dev/null
+		ip route flush table $TABLE 2>/dev/null
+		ip -4 addr flush dev "$interface" scope global 2>/dev/null
+		rm -f "$RUN/$interface.ip"
+		;;
+	bound|renew)
+		gw=${router:-}; gw=${gw%% *}
+		if [ "$(ip -4 -o addr show dev "$interface" scope global | awk '{print $4}')" != "$ip/$mask" ]; then
+			ip -4 addr flush dev "$interface" scope global
+			ip addr add "$ip/$mask" broadcast + dev "$interface"
+		fi
+		net=$(ip -4 route show table main dev "$interface" proto kernel | awk 'NR==1{print $1}')
+		[ -n "$net" ] && ip route replace "$net" dev "$interface" src "$ip" table $TABLE
+		[ -n "$gw" ] && ip route replace default via "$gw" dev "$interface" table $TABLE
+		[ -n "$gw" ] && ip route replace default via "$gw" dev "$interface" metric "$WIFI_METRIC"
+		ip rule del pref $PREF 2>/dev/null
+		ip rule add from "$ip" table $TABLE pref $PREF
+		echo "$ip" > "$RUN/$interface.ip"
+		# Box booted without a cable: make sure name resolution works over Wi-Fi.
+		if ! grep -q '^nameserver' /etc/resolv.conf 2>/dev/null && [ -n "${dns:-}" ]; then
+			for d in $dns; do echo "nameserver $d"; done > /etc/resolv.conf
+		fi
+		;;
+	esac
+	return 0
+}
+
+# ---- Wi-Fi bring-up ---------------------------------------------------------------------------
+wifi_start() {
+	[ "$WIFI" = yes ] || return 0
+	[ -s "$WPA_CONF" ] || { log "no $WPA_CONF, Wi-Fi standby disabled (b760h-net wifi-add SSID)"; return 1; }
+	b760h-wifi up >/dev/null || { log "Wi-Fi radio did not come up"; return 1; }
+	if ! [ -S "/run/wpa_supplicant/$WIFI_IF" ]; then
+		wpa_supplicant -B -s -D nl80211 -i "$WIFI_IF" -c "$WPA_CONF" -P "$RUN/wpa_supplicant.pid" >/dev/null || return 1
+	fi
+	if ! { [ -s "$RUN/udhcpc.pid" ] && kill -0 "$(cat "$RUN/udhcpc.pid")" 2>/dev/null; }; then
+		busybox udhcpc -i "$WIFI_IF" -s "$0" -p "$RUN/udhcpc.pid" -b -R -S -t 5 -T 3 -A 15 \
+			-x hostname:"$(hostname)" >/dev/null 2>&1
+	fi
+	return 0
+}
+
+# ---- eth0 carrier failover --------------------------------------------------------------------
+lan_drop() { # carrier lost: park eth0's routes so the Wi-Fi default route takes over
+	ip -4 route show table main dev "$LAN_IF" > "$RUN/$LAN_IF.routes"
+	while read -r r; do
+		# shellcheck disable=SC2086 # the saved route line is split into ip(8) arguments on purpose
+		ip route del $r dev "$LAN_IF" 2>/dev/null
+	done < "$RUN/$LAN_IF.routes"
+	log "$LAN_IF carrier lost, routes parked"
+}
+
+lan_restore() {
+	[ -s "$RUN/$LAN_IF.routes" ] || return 0
+	# subnet routes first, default last (the gateway must be reachable when it is added)
+	{ grep -v '^default' "$RUN/$LAN_IF.routes"; grep '^default' "$RUN/$LAN_IF.routes"; } |
+	while read -r r; do
+		# shellcheck disable=SC2086
+		ip route replace $r dev "$LAN_IF" 2>/dev/null
+	done
+	rm -f "$RUN/$LAN_IF.routes"
+	log "$LAN_IF carrier back, routes restored"
+}
+
+uplink() { # sets $mode (lan|wifi|offline) and $src from the route the kernel uses to reach the internet
+	set -- $(ip -4 route get 1.1.1.1 2>/dev/null)
+	dev='' src='-'
+	while [ $# -gt 1 ]; do
+		case "$1" in dev) dev=$2 ;; src) src=$2 ;; esac
+		[ "$1" = cache ] && break
+		shift
+	done
+	case "$dev" in
+		"$LAN_IF") mode=lan ;;
+		"$WIFI_IF") mode=wifi ;;
+		*) mode=offline src='-' ;;
+	esac
+}
+
+mdns_publish() { # ip
+	[ -d /etc/avahi ] || return 0
+	[ "$1" = - ] && return 0
+	# avahi runs with publish-addresses=no, so this is the only A record it announces: always the
+	# address of the active uplink, never eth0's 192.168.2.x fallback. One name per address (a
+	# second one collides on the reverse PTR). avahi reloads the file on change by itself.
+	printf '%s %s.local\n' "$1" "$MDNS_NAME" > /etc/avahi/hosts.new && mv /etc/avahi/hosts.new /etc/avahi/hosts
+}
+
+run() {
+	mkdir -p "$RUN"
+	# Two NICs on one subnet: answer ARP only on the NIC that owns the address.
+	sysctl -qw net.ipv4.conf.all.arp_ignore=1 net.ipv4.conf.all.arp_announce=2
+	wifi_start
+	down=0 lost=0 last='' prev='' tick=0
+	# Kept cheap on purpose (this kernel logs every fork): one sysfs read per tick; the routing
+	# table is only consulted when the carrier changes and every 10 ticks (Wi-Fi lease changes).
+	while :; do
+		carrier=0
+		read -r carrier < "/sys/class/net/$LAN_IF/carrier" 2>/dev/null
+		if [ "$carrier" = 1 ]; then
+			lost=0
+			[ $down = 1 ] && { lan_restore; down=0; }
+		elif [ $down = 0 ]; then
+			lost=$((lost + 1))
+			[ $lost -ge 2 ] && { lan_drop; down=1; }   # 2 reads in a row: ignore a cable glitch
+		fi
+		if [ "$down$carrier" != "$prev" ] || [ $((tick % 10)) = 0 ]; then
+			prev=$down$carrier
+			uplink
+			if [ "$mode $src" != "$last" ]; then
+				last="$mode $src"
+				echo "$mode" > "$RUN/mode"
+				log "uplink: $last"
+				mdns_publish "$src"
+			fi
+		fi
+		# Radio or supplicant died: retry once a minute.
+		tick=$((tick + 1))
+		if [ "$WIFI" = yes ] && [ -s "$WPA_CONF" ] && [ $((tick % (60 / INTERVAL))) = 0 ] &&
+			! [ -S "/run/wpa_supplicant/$WIFI_IF" ]; then
+			wifi_start
+		fi
+		sleep "$INTERVAL"
+	done
+}
+
+status() {
+	uplink
+	echo "uplink:  $mode ($src)"
+	ip -4 -br addr show | grep -E "^($LAN_IF|$WIFI_IF) "
+	if [ -d "/sys/class/net/$WIFI_IF" ]; then
+		iw dev "$WIFI_IF" link | sed -n 's/^\t\(SSID\|freq\|signal\|tx bitrate\)/  \1/p'
+	fi
+}
+
+wifi_add() { # ssid [priority]
+	[ -n "${1:-}" ] || { echo "usage: $0 wifi-add SSID [PRIORITY] (passphrase on stdin)" >&2; exit 2; }
+	umask 077
+	if [ ! -s "$WPA_CONF" ]; then
+		printf 'ctrl_interface=/run/wpa_supplicant\nupdate_config=0\ncountry=%s\n' "$COUNTRY" > "$WPA_CONF"
+	fi
+	[ -t 0 ] && printf 'Passphrase for %s: ' "$1" >&2
+	IFS= read -r pass
+	block=$(wpa_passphrase "$1" "$pass" | grep -v '^[[:space:]]*#psk=') || { echo "invalid SSID/passphrase" >&2; exit 1; }
+	printf '%s\n' "$block" | sed "s/^}/\tpriority=${2:-10}\n}/" >> "$WPA_CONF"
+	chmod 600 "$WPA_CONF"
+	wpa_cli -i "$WIFI_IF" reconfigure >/dev/null 2>&1
+	echo "added $1 (priority ${2:-10})"
+}
+
+case "${1:-status}" in
+	deconfig|bound|renew|leasefail|nak) dhcp_event "$1" ;;
+	run) run ;;
+	status) status ;;
+	wifi-add) shift; wifi_add "$@" ;;
+	*) echo "usage: $0 run|status|wifi-add SSID [PRIORITY]" >&2; exit 2 ;;
+esac

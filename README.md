@@ -75,7 +75,8 @@ penuh. Panduan pemakaian lengkap: **[docs/USAGE.md](docs/USAGE.md)**.
 | SSH (dropbear), zram swap, sinkron waktu (chrony), apt | Teruji |
 | Monitoring web ringan (Beszel, port 8090): `b760h-monitoring install` | Teruji |
 | Tuning: governor `hotplug`, I/O `deadline`, root `noatime,commit=60`, log boot | Teruji |
-| Wi-Fi MediaTek combo | **Eksperimental**: `b760h-wifi up` memakai helper Android dari partisi system |
+| Wi-Fi MediaTek (2,4 GHz + 5,8 GHz ch 149–165) dengan failover LAN ke Wi-Fi: `b760h-net wifi-add SSID` | Teruji (helper Android dari partisi system) |
+| Nama lokal `<nama>.local` lewat mDNS (avahi) | Teruji |
 | HDMI console / GPU / video decode | Tidak didukung (driver closed-source, butuh Android) |
 
 ## Keamanan dan risiko

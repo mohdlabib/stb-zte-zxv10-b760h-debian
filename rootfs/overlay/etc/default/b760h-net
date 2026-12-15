@@ -1,0 +1,13 @@
+# Settings for b760h-net (LAN + Wi-Fi failover). Restart: /etc/init.d/b760h-net restart
+# Wi-Fi networks: b760h-net wifi-add SSID [PRIORITY]  (stored in /etc/wpa_supplicant/wpa_supplicant-wlan0.conf)
+WIFI=yes
+LAN_IF=eth0
+WIFI_IF=wlan0
+# Route metric of the Wi-Fi default route; eth0 (dhclient) uses 0 and wins while its cable is in.
+WIFI_METRIC=600
+# Regulatory country: enables the 5.8 GHz channels (149-165) allowed in Indonesia.
+COUNTRY=ID
+# Seconds between eth0 carrier checks (failover takes about 2x this).
+INTERVAL=3
+# Published as <name>.local over mDNS when avahi-daemon is installed.
+MDNS_NAME=kostserv

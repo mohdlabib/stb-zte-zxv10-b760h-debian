@@ -1,0 +1,31 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          avahi-daemon
+# Required-Start:    $network $remote_fs $syslog
+# Required-Stop:     $network $remote_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: mDNS responder (<name>.local on the LAN)
+### END INIT INFO
+# Debian 12's avahi-daemon ships only a systemd unit; this box runs sysvinit.
+# Runs without D-Bus (enable-dbus=no); b760h-net writes the published names to /etc/avahi/hosts.
+. /lib/lsb/init-functions
+DAEMON=/usr/sbin/avahi-daemon
+[ -x $DAEMON ] || exit 0
+case "$1" in
+	start)
+		log_daemon_msg "Starting mDNS responder" "avahi-daemon"
+		$DAEMON -c 2>/dev/null || $DAEMON -D
+		log_end_msg $?
+		;;
+	stop)
+		log_daemon_msg "Stopping mDNS responder" "avahi-daemon"
+		$DAEMON -c 2>/dev/null && $DAEMON -k
+		log_end_msg 0
+		;;
+	reload|force-reload) $DAEMON -r ;;
+	restart) "$0" stop; sleep 1; "$0" start ;;
+	status) $DAEMON -c && echo "avahi-daemon running" || { echo "avahi-daemon stopped"; exit 3; } ;;
+	*) echo "Usage: $0 {start|stop|restart|reload|status}" >&2; exit 3 ;;
+esac
+exit 0

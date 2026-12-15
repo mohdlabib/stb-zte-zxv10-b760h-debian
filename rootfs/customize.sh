@@ -83,11 +83,25 @@ if ! busybox --list | grep -qx mdev; then
 fi
 
 echo "[customize] services"
-chmod 0755 /etc/init.d/b760h-early /etc/init.d/b760h-firstboot /etc/init.d/pm2-root /usr/local/sbin/*
+chmod 0755 /etc/init.d/b760h-early /etc/init.d/b760h-firstboot /etc/init.d/pm2-root \
+	/etc/init.d/b760h-net /etc/init.d/avahi-daemon /usr/local/sbin/*
 update-rc.d b760h-early defaults
 update-rc.d b760h-firstboot defaults
+update-rc.d b760h-net defaults
+update-rc.d avahi-daemon defaults
 # No RTC on this board; fake-hwclock restores the last known time instead.
 update-rc.d -f hwclock.sh remove 2>/dev/null || true
+
+echo "[customize] mDNS (avahi without D-Bus)"
+# b760h-net writes the only published A record (/etc/avahi/hosts: active uplink address), so
+# eth0's 192.168.2.x fallback address is never announced.
+c=/etc/avahi/avahi-daemon.conf
+sed -i -e 's/^#\?use-ipv6=.*/use-ipv6=no/' -e 's/^#\?enable-wide-area=.*/enable-wide-area=no/' "$c"
+sed -i '/^\[server\]/a enable-dbus=no\nallow-interfaces=eth0,wlan0' "$c"
+sed -i '/^\[publish\]/a publish-addresses=no' "$c"
+usermod -aG aid_inet avahi
+# avahi was the only D-Bus user; do not run the bus daemon.
+update-rc.d dbus disable 2>/dev/null || true
 
 echo "[customize] apt sources"
 rm -f /etc/apt/sources.list
@@ -125,7 +139,8 @@ cat > /etc/motd <<EOF
   b760h-reboot android       boot stock Android once
   b760h-led power|net        front-panel LEDs
   b760h-android mount        stock Android partitions (read-only) under /mnt/android
-  b760h-wifi up              EXPERIMENTAL Wi-Fi bring-up
+  b760h-net wifi-add SSID    Wi-Fi standby uplink (LAN first, Wi-Fi on cable loss)
+  b760h-net status           active uplink (lan/wifi), addresses, Wi-Fi signal
   /var/log/b760h-boot.log    every boot and its reason (docs/USAGE.md)
 
 EOF

@@ -42,9 +42,11 @@ psmisc
 usbutils
 xz-utils
 
-# wifi userland (driver bring-up is experimental, see b760h-wifi)
+# wifi userland: b760h-wifi (radio) + b760h-net (LAN/Wi-Fi failover)
 wpasupplicant
 iw
+# mDNS (<name>.local); runs without D-Bus, see customize.sh
+avahi-daemon
 
 # convenience
 nano

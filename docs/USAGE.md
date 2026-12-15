@@ -19,7 +19,8 @@ beban CPU penuh, monitoring). Bukan untuk TV box / desktop: HDMI, GPU dan video 
 | Monitoring web (Beszel) | Teruji | Port 8090, sekitar 27 MB RAM total |
 | Node.js 22 + PM2 | Teruji | `b760h-node install`, auto-start saat boot |
 | Resize root ke seluruh microSD | Teruji | Otomatis saat boot pertama |
-| Wi-Fi | Eksperimental | `b760h-wifi up`, butuh partisi Android stok |
+| Wi-Fi 2,4 + 5,8 GHz, failover LAN ke Wi-Fi | Teruji | `b760h-net wifi-add SSID`, butuh partisi Android stok; failover diuji dengan `ip link set eth0 down` (lihat di bawah) |
+| Nama lokal `kostserv.local` (mDNS) | Teruji | avahi tanpa D-Bus, ±1,5 MB RAM |
 | HDMI / GPU / video / IR remote | Tidak didukung | Driver closed-source Android |
 | Docker / container | Tidak bisa | Kernel 3.4 tanpa overlayfs dan namespace |
 
@@ -160,6 +161,46 @@ di ring buffer RAM (`logread`), `/tmp` di tmpfs 128 MiB, dokumentasi paket tidak
 
 > `commit=60` berarti data yang belum di-flush bisa hilang sampai 60 detik bila listrik dicabut
 > mendadak. Filesystem tetap konsisten berkat journal ext4. Matikan box dengan `poweroff` bila bisa.
+
+## Jaringan: LAN + Wi-Fi (failover)
+
+Kabel LAN tetap jalur utama. Wi-Fi tersambung terus sebagai cadangan. Bila kabel dicabut atau
+putus, dalam ±6 detik lalu lintas (termasuk Cloudflare Tunnel) pindah ke Wi-Fi, dan kembali ke
+LAN saat kabel dipasang lagi.
+
+```sh
+b760h-net wifi-add NAMA_SSID 20      # minta passphrase; prioritas lebih tinggi dipilih dulu
+b760h-net wifi-add NAMA_SSID_LAIN 10 # tambah jaringan cadangan
+/etc/init.d/b760h-net restart
+b760h-net status                     # uplink aktif (lan/wifi), IP, SSID, sinyal, bitrate
+cat /run/b760h-net/mode              # lan | wifi | offline (untuk skrip lain)
+```
+
+- **Band**: radio MT8127 menerima 2,4 GHz dan 5,8 GHz (kanal 149–165). Kanal 5 GHz baru aktif
+  setelah negara regulasi diset (`COUNTRY=ID` di `/etc/default/b760h-net`, sudah default). Kanal
+  5,2 GHz (36–48) tetap nonaktif di driver.
+- **Alamat**: LAN dan Wi-Fi masing-masing dapat IP dari DHCP router (mis. `.32` dan `.10`). Keduanya
+  bisa dipakai untuk SSH/web; balasan dari IP Wi-Fi selalu keluar lewat Wi-Fi (policy routing
+  tabel 102).
+- **Password Wi-Fi** hanya disimpan sebagai hash PSK di
+  `/etc/wpa_supplicant/wpa_supplicant-wlan0.conf` (mode 0600), tidak pernah ada di repo.
+- **Monitoring**: Beszel otomatis menampilkan tabel Wi-Fi (SSID dan sinyal) serta grafik trafik per
+  interface (`eth0`, `wlan0`). Interface yang trafiknya berjalan adalah jalur aktif. Status persisnya
+  ada di `b760h-net status` dan log `/var/log/b760h-net.log`.
+- Cara kerja radio (helper Android `wmt_loader` / `6620_launcher` dari partisi system stok) ada di
+  komentar `b760h-wifi`. Tanpa partisi Android stok, Wi-Fi tidak bisa dinyalakan.
+
+### Nama lokal: `kostserv.local`
+
+avahi (mDNS) mengumumkan `kostserv.local` dengan IP jalur yang sedang aktif. Perangkat di jaringan
+yang sama bisa membuka `http://kostserv.local`. Nama diatur lewat `MDNS_NAME` di
+`/etc/default/b760h-net`.
+
+- Jalan di Windows 10/11, macOS, iOS, dan Linux dengan `nss-mdns`. Di Windows, profil jaringan Wi-Fi
+  harus **Private**: profil Public memblokir mDNS.
+- Android sering tidak mendukung `.local` di browser. Pakai IP atau domain tunnel.
+- Domain sungguhan seperti `kost-serv.id` harus dibeli dan diatur di DNS publik. Domain tunnel
+  (`kostserv.taro.web.id`) sudah bisa dibuka dari mana saja, termasuk dari Wi-Fi yang sama.
 
 ## Pemeliharaan
 

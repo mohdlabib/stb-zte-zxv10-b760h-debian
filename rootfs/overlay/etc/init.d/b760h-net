@@ -1,0 +1,35 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          b760h-net
+# Required-Start:    $network $remote_fs $syslog
+# Required-Stop:     $network $remote_fs
+# Should-Start:      avahi-daemon
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: B760H LAN + Wi-Fi failover
+### END INIT INFO
+. /lib/lsb/init-functions
+PIDFILE=/run/b760h-net.pid
+DAEMON=/usr/local/sbin/b760h-net
+[ -x $DAEMON ] || exit 0
+case "$1" in
+	start)
+		log_daemon_msg "Starting LAN/Wi-Fi failover" "b760h-net"
+		start-stop-daemon --start --quiet --background --make-pidfile --pidfile $PIDFILE \
+			--startas /bin/sh -- -c "exec $DAEMON run >>/var/log/b760h-net.log 2>&1"
+		log_end_msg $?
+		;;
+	stop)
+		log_daemon_msg "Stopping LAN/Wi-Fi failover" "b760h-net"
+		start-stop-daemon --stop --quiet --oknodo --pidfile $PIDFILE --retry 5
+		rm -f $PIDFILE
+		# udhcpc -R releases the lease on exit; then stop the supplicant.
+		[ -s /run/b760h-net/udhcpc.pid ] && kill "$(cat /run/b760h-net/udhcpc.pid)" 2>/dev/null
+		[ -s /run/b760h-net/wpa_supplicant.pid ] && kill "$(cat /run/b760h-net/wpa_supplicant.pid)" 2>/dev/null
+		log_end_msg 0
+		;;
+	restart|force-reload) "$0" stop; sleep 1; "$0" start ;;
+	status) "$DAEMON" status ;;
+	*) echo "Usage: $0 {start|stop|restart|status}" >&2; exit 3 ;;
+esac
+exit 0
